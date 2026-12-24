@@ -32,7 +32,18 @@
         return { bookID: configuration.bookID, chapterID, blockIndex: 0, charOffset: 0, ...coordinates };
     }
 
-    function acknowledge() { messages.reader.postMessage({ type: "position", position: current }); }
+    function reportPage() {
+        const total = paginator.pages - 2; // Foliate includes two boundary pages.
+        if (total > 0) {
+            const page = Math.max(1, Math.min(total, paginator.page));
+            messages.reader.postMessage({ type: "page", page, total });
+        }
+    }
+
+    function acknowledge() {
+        messages.reader.postMessage({ type: "position", position: current });
+        reportPage();
+    }
 
     function section(index, style) {
         let url;
@@ -54,6 +65,7 @@
 
     function afterRelocation(event) {
         if (restoring || event.target !== paginator) return;
+        reportPage();
         const { index, range, reason } = event.detail;
         const chapterID = configuration.chapters[index];
         if (!chapterID) return;
@@ -113,7 +125,7 @@
             configuration = options;
             await build(saved ?? position(options.chapters[0]));
         }),
-        jump: chapterID => serial(() => goTo(position(chapterID))),
+        jump: (chapterID, blockIndex) => serial(() => goTo(position(chapterID, { blockIndex }))),
         page: forward => serial(() => forward ? paginator.next() : paginator.prev()),
         layout: (vertical, fontSize) => serial(async () => {
             configuration.vertical = vertical;

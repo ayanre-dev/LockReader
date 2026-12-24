@@ -8,16 +8,32 @@ struct ReaderScreen: View {
         VStack(spacing: 0) {
             ReaderWebView(view: reader.webView)
                 .overlay {
-                    if !reader.ready { ProgressView("Opening chapter…") }
+                    if reader.ready {
+                        GeometryReader { geometry in
+                            Color.clear
+                                .contentShape(Rectangle())
+                                .gesture(turnGesture(width: geometry.size.width))
+                        }
+                        .accessibilityHidden(true)
+                    } else {
+                        ProgressView("Opening chapter…")
+                    }
                 }
             Divider()
             HStack {
                 if reader.vertical { page("Next", forward: true) }
                 page("Previous", forward: false)
                 Spacer()
-                Text(reader.book?.chapters.first(where: { $0.id == reader.chapterID })?.title ?? "Chapter")
-                    .lineLimit(1)
-                    .font(.footnote)
+                VStack {
+                    Text(reader.book?.chapters.first(where: { $0.id == reader.chapterID })?.title ?? "Chapter")
+                        .lineLimit(1)
+                    if let page = reader.pageNumber, let total = reader.pageCount {
+                        Text("Page \(page) of \(total)")
+                            .monospacedDigit()
+                            .accessibilityIdentifier("reader-page")
+                    }
+                }
+                .font(.footnote)
                 Spacer()
                 if reader.vertical == false { page("Next", forward: true) }
             }
@@ -30,8 +46,8 @@ struct ReaderScreen: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu("Chapters") {
-                    ForEach(reader.book?.chapters ?? []) { chapter in
-                        Button(chapter.title) { Task { await reader.jump(to: chapter.id) } }
+                    ForEach(reader.book?.chapterLinks ?? []) { link in
+                        Button(link.title) { Task { await reader.jump(to: link.chapterID, blockIndex: link.blockIndex) } }
                     }
                 }
                 .disabled(!reader.ready || reader.busy)
@@ -51,6 +67,25 @@ struct ReaderScreen: View {
         }
         .task { reader.prepareWebView() }
         .onDisappear { reader.flushPosition() }
+    }
+
+    private func turnGesture(width: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 20)
+            .exclusively(before: SpatialTapGesture())
+            .onEnded { event in
+                let forward: Bool
+                switch event {
+                case .first(let drag):
+                    let x = drag.translation.width
+                    guard abs(x) >= 32, abs(x) > abs(drag.translation.height) else { return }
+                    forward = reader.vertical ? x > 0 : x < 0
+                case .second(let tap):
+                    let fraction = tap.location.x / max(width, 1)
+                    guard fraction < 0.33 || fraction > 0.67 else { return }
+                    forward = reader.vertical ? fraction < 0.33 : fraction > 0.67
+                }
+                Task { await reader.move(forward: forward) }
+            }
     }
 
     private func page(_ title: String, forward: Bool) -> some View {

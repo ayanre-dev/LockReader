@@ -19,6 +19,20 @@ struct ChapterHTML {
 
     let image: (String) throws -> String?
     private var blocks: [String] = []
+    private(set) var anchors: [String: Int] = [:]
+
+    private mutating func index(_ node: BookXML.Element, descendants: Bool) {
+        guard !Self.discard.contains(node.name) else { return }
+        if let id = node.attributes["id"] ?? node.attributes["xml:id"] ?? node.attributes["name"],
+           anchors[id] == nil {
+            anchors[id] = blocks.count
+        }
+        if descendants {
+            for part in node.children {
+                if case .element(let child) = part { index(child, descendants: true) }
+            }
+        }
+    }
     var blockCount: Int { max(1, blocks.count) }
     var html: String { blocks.isEmpty ? "<p data-block=\"0\"></p>" : blocks.joined() }
 
@@ -29,15 +43,19 @@ struct ChapterHTML {
         for part in parts {
             if case .element(let node) = part, Self.containers.contains(node.name) {
                 flush(&pending)
+                index(node, descendants: false)
                 try append(node.children)
             } else if case .element(let node) = part, Self.blocks.contains(node.name) {
                 flush(&pending)
+                index(node, descendants: true)
                 let markup = try node.children.map { try render($0) }.joined()
                 block(markup, tag: node.name.hasPrefix("h") ? node.name : "p")
             } else if case .element(let node) = part, node.name == "img" {
                 flush(&pending)
+                index(node, descendants: false)
                 block(try render(part), tag: "figure")
             } else {
+                if case .element(let node) = part { index(node, descendants: true) }
                 pending += try render(part)
             }
         }

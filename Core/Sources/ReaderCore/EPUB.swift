@@ -124,6 +124,7 @@ public enum EPUB {
         }
 
         var chapters: [ReaderBook.Chapter] = []
+        var targets: [String: (id: String, anchors: [String: Int], count: Int)] = [:]
         var totalHTML = 0
         let title = package.descendants("title").first.map { ReadingText.normalize($0.text) }
         let fixed = package.descendants("meta").contains {
@@ -167,14 +168,60 @@ public enum EPUB {
             guard totalHTML <= expandedLimit else { throw EPUBError.tooLarge }
             let heading = ["h1", "h2", "h3"].lazy.compactMap { body.descendants($0).first }.first
             let label = heading.map { ReadingText.normalize(ChapterHTML.baseText($0)) }
+            if targets[resource.path] == nil {
+                targets[resource.path] = (id, sanitizer.anchors, sanitizer.blockCount)
+            }
             chapters.append(.init(
                 id: id, title: label.flatMap { $0.isEmpty ? nil : $0 } ?? "Chapter \(chapters.count + 1)",
                 html: html, blockCount: sanitizer.blockCount
             ))
         }
         guard !chapters.isEmpty else { throw EPUBError.invalid }
+        func chapterLinks(_ links: [(href: String, title: String)], relativeTo base: String)
+            -> [ReaderBook.ContentsEntry] {
+            var results: [ReaderBook.ContentsEntry] = []
+            for link in links {
+                let title = ReadingText.normalize(link.title)
+                guard !title.isEmpty, let path = resolve(link.href, relativeTo: base),
+                      let target = targets[path] else { continue }
+                let fragment = link.href.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false)
+                    .dropFirst().first.flatMap { $0.removingPercentEncoding }
+                let block: Int
+                if let fragment, !fragment.isEmpty {
+                    guard let anchor = target.anchors[fragment] else { continue }
+                    block = min(anchor, target.count - 1)
+                } else {
+                    block = 0
+                }
+                results.append(.init(id: results.count, title: title, chapterID: target.id, blockIndex: block))
+            }
+            return results
+        }
+
+        var contents: [ReaderBook.ContentsEntry] = []
+        if let path = resources.values.first(where: { $0.properties.contains("nav") })?.path,
+           let toc = (try? xml(path))?.descendants("nav").first(where: {
+               $0.attributes["epub:type"]?.split(whereSeparator: \.isWhitespace).contains("toc") == true
+           }) {
+            let links = toc.descendants("a").compactMap { node -> (String, String)? in
+                guard let href = node.attributes["href"] else { return nil }
+                return (href, ChapterHTML.baseText(node))
+            }
+            contents = chapterLinks(links, relativeTo: path)
+        }
+        if contents.isEmpty, let id = spine.attributes["toc"], let path = resources[id]?.path,
+           let map = (try? xml(path))?.direct("navmap").first {
+            let links = map.descendants("navpoint").compactMap { node -> (String, String)? in
+                guard let href = node.direct("content").first?.attributes["src"],
+                      let label = node.direct("navlabel").first else { return nil }
+                return (href, label.text)
+            }
+            contents = chapterLinks(links, relativeTo: path)
+        }
+
         return ReaderBook(id: SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined(),
-                          title: title.flatMap { $0.isEmpty ? nil : $0 } ?? "EPUB", chapters: chapters)
+                          title: title.flatMap { $0.isEmpty ? nil : $0 } ?? "EPUB", chapters: chapters,
+                          contents: contents.isEmpty ? nil : contents)
     }
 
     private static func validPath(_ path: String) -> Bool {

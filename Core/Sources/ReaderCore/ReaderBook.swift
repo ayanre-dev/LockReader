@@ -4,6 +4,20 @@ public struct ReaderBook: Codable, Sendable {
     public let id: String
     public let title: String
     public let chapters: [Chapter]
+    let contents: [ContentsEntry]?
+
+    public struct ContentsEntry: Codable, Identifiable, Sendable {
+        public let id: Int
+        public let title: String
+        public let chapterID: String
+        public let blockIndex: Int
+    }
+
+    public var chapterLinks: [ContentsEntry] {
+        contents ?? chapters.enumerated().map { index, chapter in
+            ContentsEntry(id: index, title: chapter.title, chapterID: chapter.id, blockIndex: 0)
+        }
+    }
 
     public struct Chapter: Codable, Sendable, Identifiable {
         public let id: String

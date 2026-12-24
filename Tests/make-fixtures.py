@@ -42,6 +42,10 @@ def book(filename, chapters, paragraphs, encryption=None, unsafe_path=None):
     manifest = ['<item id="picture" href="picture.png" media-type="image/png"/>']
     if encryption == FONT:
         manifest.append('<item id="font" href="test.otf" media-type="font/otf"/>')
+    legacy = encryption == FONT
+    manifest.append('<item id="toc" href="toc.ncx" media-type="application/x-dtbncx+xml"/>' if legacy
+                    else '<item id="toc" href="toc.xhtml" media-type="application/xhtml+xml" properties="nav"/>')
+    toc_attr = ' toc="toc"' if legacy else ''
     spine = []
     for chapter in range(1, chapters + 1):
         manifest.append(f'<item id="ch{chapter}" href="chapter{chapter}.xhtml" media-type="application/xhtml+xml"/>')
@@ -50,11 +54,21 @@ def book(filename, chapters, paragraphs, encryption=None, unsafe_path=None):
 <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">
 <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">urn:lockreader:{filename}</dc:identifier>
 <dc:title>文字組みテスト</dc:title><dc:language>ja</dc:language><meta property="dcterms:modified">2024-01-01T00:00:00Z</meta>
-</metadata><manifest>{''.join(manifest)}</manifest><spine page-progression-direction="rtl">{''.join(spine)}</spine></package>"""
+</metadata><manifest>{''.join(manifest)}</manifest><spine page-progression-direction="rtl"{toc_attr}>{''.join(spine)}</spine></package>"""
     with zipfile.ZipFile(ROOT / filename, "w") as archive:
         write(archive, "mimetype", "application/epub+zip", compressed=False)
         write(archive, "META-INF/container.xml", CONTAINER)
         write(archive, "OPS/book.opf", package)
+        if legacy:
+            write(archive, "OPS/toc.ncx", '<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/">'
+                  '<navMap><navPoint><navLabel><text>旧版の章</text></navLabel>'
+                  '<content src="chapter1.xhtml#section-1"/></navPoint></navMap></ncx>')
+        else:
+            links = ''.join(f'<li><a href="chapter{i}.xhtml">目次の章 {i}</a></li>'
+                            for i in range(1, chapters + 1))
+            links += '<li><a href="chapter1.xhtml#section-1">同じファイル内の別の章</a></li>'
+            write(archive, "OPS/toc.xhtml", f'<html {NS} xmlns:epub="http://www.idpf.org/2007/ops">'
+                  f'<head><title>目次</title></head><body><nav epub:type="toc"><ol>{links}</ol></nav></body></html>')
         write(archive, "OPS/picture.png", png())
         if encryption:
             write(archive, "META-INF/encryption.xml", encryption)
@@ -74,7 +88,7 @@ def book(filename, chapters, paragraphs, encryption=None, unsafe_path=None):
                     '<style>@import url("https://example.invalid/reader.css");</style>',
                 ]
             for idx in range(1, paragraphs + 1):
-                body.append(f"<p>段落{chapter}の{idx}。小さな庭に青い光が差し、丸い石の上を影がゆっくり動く。"
+                body.append(f'<p id="section-{idx}">段落{chapter}の{idx}。小さな庭に青い光が差し、丸い石の上を影がゆっくり動く。'
                             "次の行では風が止まり、紙の端が静かに戻る。言葉の間合いを一つずつ確かめる。</p>")
             write(archive, f"OPS/chapter{chapter}.xhtml",
                   f'<html {NS} lang="ja"><head><title>章</title></head><body>{"".join(body)}</body></html>')

@@ -32,6 +32,8 @@ final class ReaderWebTests: XCTestCase {
         let before = try await inspect(reader)
         XCTAssertEqual(before["writingMode"] as? String, "vertical-rl")
         XCTAssertGreaterThan(before["pages"] as? Int ?? 0, 3)
+        XCTAssertEqual(reader.pageNumber, 1)
+        XCTAssertEqual(reader.pageCount, (before["pages"] as? Int ?? 0) - 2)
         XCTAssertGreaterThan(before["rubies"] as? Int ?? 0, 0)
         XCTAssertEqual(before["imageLoaded"] as? Bool, true)
         XCTAssertTrue(before["badScript"] is NSNull)
@@ -40,6 +42,7 @@ final class ReaderWebTests: XCTestCase {
         await reader.move(forward: true)
         let after = try await inspect(reader)
         XCTAssertGreaterThan(after["page"] as? Int ?? 0, before["page"] as? Int ?? 0)
+        XCTAssertEqual(reader.pageNumber, 2)
         let anchor = try XCTUnwrap(after["position"] as? NSDictionary)
         XCTAssertNotEqual(anchor, before["position"] as? NSDictionary)
 
@@ -51,6 +54,11 @@ final class ReaderWebTests: XCTestCase {
         let jump = try await inspect(reader)
         XCTAssertEqual((jump["position"] as? [String: Any])?["chapterID"] as? String, "ch3")
         XCTAssertEqual(jump["frameCount"] as? Int, 1)
+        let link = try XCTUnwrap(reader.book?.chapterLinks.last)
+        await reader.jump(to: link.chapterID, blockIndex: link.blockIndex)
+        let section = try await inspect(reader)
+        XCTAssertEqual((section["position"] as? [String: Any])?["chapterID"] as? String, link.chapterID)
+        XCTAssertEqual((section["position"] as? [String: Any])?["blockIndex"] as? Int, link.blockIndex)
     }
 
     @MainActor

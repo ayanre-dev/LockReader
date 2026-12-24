@@ -8,6 +8,8 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
     @Published private(set) var ready = false
     @Published private(set) var busy = false
     @Published private(set) var chapterID: String?
+    @Published private(set) var pageNumber: Int?
+    @Published private(set) var pageCount: Int?
     @Published private(set) var vertical = true
     @Published private(set) var fontSize = 20
     @Published var errorMessage: String?
@@ -82,6 +84,8 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
     private func install(_ book: ReaderBook, position: ReadingPosition?) {
         ready = false
         loadingBookID = nil
+        pageNumber = nil
+        pageCount = nil
         self.position = position
         chapterID = position?.chapterID ?? book.chapters.first?.id
         self.book = book
@@ -102,8 +106,8 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
         await command("return await LockReader.page(forward)", arguments: ["forward": forward])
     }
 
-    func jump(to id: String) async {
-        await command("return await LockReader.jump(chapter)", arguments: ["chapter": id])
+    func jump(to id: String, blockIndex: Int = 0) async {
+        await command("return await LockReader.jump(chapter, block)", arguments: ["chapter": id, "block": blockIndex])
     }
 
     func layout(vertical: Bool, fontSize: Int) async {
@@ -149,6 +153,13 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
         if message.name == "chapter", let index = message.body as? Int,
            book.chapters.indices.contains(index) {
             return (book.chapters[index].html, nil)
+        }
+        if message.name == "reader", let body = message.body as? [String: Any],
+           body["type"] as? String == "page", let page = body["page"] as? Int,
+           let total = body["total"] as? Int, page > 0, total >= page {
+            pageNumber = page
+            pageCount = total
+            return (true, nil)
         }
         if message.name == "reader", let body = message.body as? [String: Any],
            body["type"] as? String == "position",

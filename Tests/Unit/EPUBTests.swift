@@ -12,6 +12,10 @@ final class EPUBTests: XCTestCase {
         let book = try EPUB.open(Self.fixture("Japanese-Small"))
         XCTAssertEqual(book.chapters.count, 3)
         XCTAssertEqual(book.chapters[0].id, "ch1")
+        XCTAssertEqual(book.chapterLinks.first?.title, "目次の章 1")
+        XCTAssertEqual(book.chapterLinks.last?.title, "同じファイル内の別の章")
+        XCTAssertEqual(book.chapterLinks.last?.chapterID, "ch1")
+        XCTAssertEqual(book.chapterLinks.last?.blockIndex, 4)
         XCTAssertTrue(book.chapters[0].html.contains("<ruby>青空<rp>"))
         XCTAssertTrue(book.chapters[0].html.contains("<rt>あおぞら</rt>"))
         XCTAssertTrue(book.chapters[0].html.contains("src=\"data:image/png;base64,"))
@@ -28,7 +32,10 @@ final class EPUBTests: XCTestCase {
                 XCTAssertEqual(error as? EPUBError, expected)
             }
         }
-        XCTAssertEqual(try EPUB.open(Self.fixture("Obfuscated-Font")).chapters.count, 1)
+        let legacy = try EPUB.open(Self.fixture("Obfuscated-Font"))
+        XCTAssertEqual(legacy.chapters.count, 1)
+        XCTAssertEqual(legacy.chapterLinks.first?.title, "旧版の章")
+        XCTAssertEqual(legacy.chapterLinks.first?.blockIndex, 4)
     }
 
     func testPositionNormalizationMatchesSharedGraphemeFixtures() throws {
