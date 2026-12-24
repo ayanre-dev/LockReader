@@ -2,8 +2,8 @@
 
 ## Layout
 - `App/` SwiftUI screens, reader web view.
-- `Widget/` widget and Live Activity views only.
-- `Shared/` intents, activity attributes, snapshot model, App Group lookup.
+- `Widget/` Live Activity presentation in the WidgetKit extension required by ActivityKit.
+- `Shared/` sample state, intent and activity attributes.
 - `Core/` Swift package: models, EPUB parsing, sources, pagination of lock screen lines, storage. No UIKit, so it is easy to test.
 - `.github/workflows/build.yml`, `project.yml`, `Tests/Fixtures/`.
 
@@ -30,20 +30,18 @@ Based on a third-party summary of its reader (deepwiki.com/KolbyML/Manatan), not
 - One store actor in the app owns writes. Writes are atomic. Keep the previous good file and restore it if decoding fails. Version the schema.
 
 ## Lock screen text
-- Build lines from the position: about 12 characters on the widget, measured width on the Live Activity. Apply Japanese line-break rules (no punctuation at line start).
+- Build lines from the reading position and measured Live Activity width. Apply Japanese line-break rules (no punctuation at line start).
 - "Previous" returns to the exact earlier start. Keep a history stack.
 - Images become their own step; "image" shows the nearest one in the chapter, disabled if none.
 
 ## Lock screen plumbing
-- Buttons use `LiveActivityIntent`, which runs in the app process. It may be launched cold in the background, so it must not depend on any UI being alive.
-- Put the visible text in the Live Activity `ContentState` (keep well under 4 KB). Then the Live Activity still works if the App Group fails.
-- The widget and images need the App Group. Sideload tools rename it. Resolve at runtime in both targets, in this order: configured ID, `ALTAppGroups` in Info.plist, groups in `embedded.mobileprovision`. Use the first whose container URL exists.
-- If none works, show "Widget unavailable for this install" in the app and keep everything else working. Some tools may grant no group on a free account.
-- Images in a Live Activity must be downscaled first.
-- Set `NSSupportsLiveActivities`. Use `staleDate` for session end; end the activity on the next run after it.
+- Both M0 buttons use the same change operation. The Live Activity button invokes a `LiveActivityIntent` in the app process, where it can read and write the persisted sample even if the app UI is closed.
+- The WidgetKit extension displays the sample from ActivityKit `ContentState`. Keep the payload well under 4 KB. M0 has no configurable widget or App Group capability.
+- Set `NSSupportsLiveActivities`. A stale date marks content as stale. End an activity explicitly when the app can run.
+- For M3, downscale Live Activity images to fit the presentation before use.
 
 ## CI
-- Runner: macOS with a pinned Xcode. Steps: XcodeGen, unit tests, simulator tests, device build without a paid certificate, ad-hoc sign app and extension **with entitlements**, zip as IPA, upload.
+- Runner: macOS with a pinned Xcode. Generate the project with XcodeGen, build the device app without a paid certificate, ad-hoc sign both bundles, package and upload the re-signable IPA, and run the simulator tests.
 - No Apple ID or secrets in the repository.
 
 ## Sources
@@ -72,4 +70,4 @@ Based on a third-party summary of its reader (deepwiki.com/KolbyML/Manatan), not
 | Nothing cached on first run offline | Offer EPUB import |
 
 ## Tests
-Parsing (ruby, images, odd EPUBs), position round trips, line breaking, every table row above with a mocked network, corrupt storage recovery, App Group resolution.
+M0 tests cover persisted sample changes, ActivityKit content encoding, and the in-app button across relaunch. Confirm the Live Activity button and re-signing on an iPhone. Later milestones cover parsing (ruby, images, odd EPUBs), position round trips, line breaking, the failure table with mocked networking, and corrupt storage recovery.

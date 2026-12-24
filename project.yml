@@ -26,10 +26,6 @@ targets:
         CFBundleDisplayName: LockReader
         UILaunchScreen: {}
         NSSupportsLiveActivities: true
-    entitlements:
-      path: Config/App.entitlements
-      properties:
-        com.apple.security.application-groups: [group.org.lockreader.spike]
     scheme:
       testTargets: [LockReaderTests, LockReaderUITests]
   LockReaderWidget:
@@ -46,10 +42,6 @@ targets:
         CFBundleDisplayName: LockReader
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
-    entitlements:
-      path: Config/Widget.entitlements
-      properties:
-        com.apple.security.application-groups: [group.org.lockreader.spike]
   LockReaderTests:
     type: bundle.unit-test
     platform: iOS

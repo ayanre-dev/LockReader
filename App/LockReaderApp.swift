@@ -10,10 +10,8 @@ struct LockReaderApp: App {
 
 private struct SpikeView: View {
     @Environment(\.scenePhase) private var scenePhase
-    @AppStorage(SampleSync.defaultsKey) private var storedSample = SampleText.first.rawValue
-    @State private var groupStatus = WidgetStore.appStatus(store: WidgetStore.resolve())
+    @AppStorage(SampleText.defaultsKey) private var storedSample = SampleText.first.rawValue
     @State private var activityStatus = ""
-    @State private var syncError = ""
 
     private var sample: SampleText { SampleText(rawValue: storedSample) ?? .first }
 
@@ -21,34 +19,17 @@ private struct SpikeView: View {
         VStack(alignment: .leading, spacing: 16) {
             Text("LockReader Test").font(.title)
             Text(sample.rawValue).accessibilityIdentifier("app-sample")
-            Button("Change app text") { Task { await sync(change: true) } }
+            Button("Change app text") { Task { await SampleSync.change() } }
                 .buttonStyle(.borderedProminent)
-            Text(groupStatus).accessibilityIdentifier("app-group-status")
             Button("Start Live Activity", action: startActivity)
             if !activityStatus.isEmpty { Text(activityStatus) }
-            if !syncError.isEmpty { Text(syncError) }
         }
         .padding()
         .onChange(of: scenePhase, initial: true) {
             if scenePhase == .active {
-                Task { await sync(change: false) }
+                Task { await SampleSync.refreshActivity() }
             }
         }
-    }
-
-    @MainActor
-    private func sync(change: Bool) async {
-        do {
-            if change {
-                try await SampleSync.change()
-            } else {
-                try await SampleSync.refresh()
-            }
-            syncError = ""
-        } catch {
-            syncError = error.localizedDescription
-        }
-        groupStatus = WidgetStore.appStatus(store: WidgetStore.resolve())
     }
 
     private func startActivity() {
@@ -62,7 +43,7 @@ private struct SpikeView: View {
         }
         do {
             let content = ActivityContent(
-                state: SpikeActivity.ContentState(sample: SampleSync.current), staleDate: nil
+                state: SpikeActivity.ContentState(sample: SampleText.current()), staleDate: nil
             )
             _ = try Activity<SpikeActivity>.request(attributes: SpikeActivity(), content: content, pushType: nil)
             activityStatus = "Live Activity is running."

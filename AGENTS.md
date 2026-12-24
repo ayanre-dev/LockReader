@@ -20,6 +20,7 @@ Read `PLAN.md` (what and in which order) and `IMPLEMENTATION.md` (how) before an
 8. No DRM removal. No accounts, analytics, ads or app blocking.
 9. No new features beyond `PLAN.md` without asking the owner.
 10. If a requirement is impossible on iOS, stop and say so. Do not fake it.
+11. For state shown on multiple surfaces, use one authoritative value. Before pushing a build, trace each action through the write, the refresh or notification, and every reader. For the app and Live Activity, initiate changes from both surfaces and verify both displays and persistence. If a widget shares the value, check that its rendered text refreshes as well as checking its button. Test the available paths, and mark Lock Screen and signing behavior as pending until verified on the phone.
 
 ## Definition of done (every task)
 Builds without warnings in our code, tests pass, unsigned IPA is uploaded as a CI artifact, and `STATUS.md` says what was done, what is untested and what is next.

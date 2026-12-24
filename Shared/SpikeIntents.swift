@@ -1,7 +1,6 @@
 import ActivityKit
 import AppIntents
 import Foundation
-import WidgetKit
 
 struct SpikeActivity: ActivityAttributes {
     struct ContentState: Codable, Hashable {
@@ -9,56 +8,27 @@ struct SpikeActivity: ActivityAttributes {
     }
 }
 
-enum SpikeIntentError: LocalizedError {
-    case widgetWriteFailed
-
-    var errorDescription: String? { "Could not sync the widget text." }
-}
-
 struct ChangeSampleText: LiveActivityIntent {
     static let title: LocalizedStringResource = "Change sample text"
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        try await SampleSync.change()
+        await SampleSync.change()
         return .result()
     }
 }
 
-// Both intent buttons execute in the app process, including from the Lock Screen.
+// The app and the Live Activity intent both run this code in the app process.
 @MainActor
 enum SampleSync {
-    static let defaultsKey = "app-sample"
-
-    static var current: SampleText {
-        let saved = UserDefaults.standard.string(forKey: defaultsKey)
-        return saved.flatMap(SampleText.init(rawValue:)) ?? .first
+    static func change() async {
+        SampleText.advance()
+        await refreshActivity()
     }
 
-    static func change() async throws {
-        try await publish(current.next)
-    }
-
-    static func refresh() async throws {
-        try await publish(current)
-    }
-
-    private static func publish(_ sample: SampleText) async throws {
-        let widgetChanged: Bool
-        do {
-            widgetChanged = try WidgetStore.resolve()?.publish(sample) ?? false
-        } catch {
-            throw SpikeIntentError.widgetWriteFailed
-        }
-        if current != sample {
-            UserDefaults.standard.set(sample.rawValue, forKey: defaultsKey)
-        }
-        if widgetChanged {
-            WidgetCenter.shared.reloadTimelines(ofKind: WidgetStore.kind)
-        }
-
+    static func refreshActivity() async {
         for activity in Activity<SpikeActivity>.activities {
-            var target = current
+            var target = SampleText.current()
             while activity.content.state.sample != target {
                 let content = ActivityContent(
                     state: SpikeActivity.ContentState(sample: target), staleDate: nil
@@ -66,7 +36,7 @@ enum SampleSync {
                 await activity.update(content)
 
                 // A newer press can arrive while ActivityKit applies the update.
-                let latest = current
+                let latest = SampleText.current()
                 if latest == target { break }
                 target = latest
             }

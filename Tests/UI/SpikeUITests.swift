@@ -1,13 +1,13 @@
 import XCTest
 
 final class SpikeUITests: XCTestCase {
-    func testAppButtonAndGroupStatus() {
+    func testAppButtonAndSamplePersistence() {
         let app = XCUIApplication()
         app.launch()
 
         let sample = app.staticTexts["app-sample"]
         XCTAssertTrue(sample.exists)
-        XCTAssertTrue(app.staticTexts["app-group-status"].exists)
+        XCTAssertTrue(app.buttons["Start Live Activity"].exists)
 
         let original = sample.label
         XCTAssertTrue(["Sample A", "Sample B"].contains(original))

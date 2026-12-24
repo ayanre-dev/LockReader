@@ -9,10 +9,10 @@
 - Highlights and dictionary lookup: later, not in v1.
 
 **Lock screen**
-- Rectangular widget: 3 lines, tap for next 3, small buttons for previous and image.
+- The Live Activity is the lock screen reader. The rectangular widget was explored in M0 and is outside the feature scope going forward.
 - Live Activity: 3 lines, previous, next, image toggle, bookmark, shuffle.
 - Session length chosen by the user (iOS caps a Live Activity at 8 hours).
-- One reading position shared by widget, Live Activity and reader.
+- One reading position shared by the Live Activity and reader.
 - Black and white.
 
 **What gets read**
@@ -28,14 +28,13 @@
 - Lock screen reading is enough. Do not block Instagram.
 
 ## Platform limits (do not try to work around)
-- Long press on a lock screen widget belongs to iOS. Images use a button.
-- Widget and Live Activity buttons need an unlocked phone (Face ID counts).
-- The app cannot remove the lock screen widget, and cannot promise to end a Live Activity at an exact time while not running.
+- Live Activity buttons need an authenticated, unlocked phone (Face ID counts).
+- iOS controls when a Live Activity can end while the app is suspended.
 - Free Apple ID installs expire after 7 days.
 
 ## Milestones
-**M0 Spike (gate).** CI produces an unsigned IPA with a test app, widget and Live Activity.
-Accept: installs on the phone; a button changes text while on the lock screen; report whether the App Group works after sideloading; survives a refresh.
+**M0 Spike (gate).** CI produces a re-signable IPA with a test app and one Live Activity.
+Accept: installs on the phone; changes from either button appear in the app and Live Activity; the sample survives re-signing.
 
 **M1 Reader engine (gate).** Open one Japanese EPUB, paged, vertical and horizontal.
 Accept: ruby, images and chapter jumps are correct; position survives relaunch and font change; page turns feel instant on the phone. Test a small and a large book.
@@ -43,7 +42,7 @@ Accept: ruby, images and chapter jumps are correct; position survives relaunch a
 **M2 Library.** Import, covers, delete, TOC, search, bookmarks, settings.
 Accept: bad, DRM-protected, huge and duplicate files give a clear message and never crash.
 
-**M3 Lock screen.** Widget, Live Activity, session timer, images.
+**M3 Lock screen.** Live Activity, session timer, images.
 Accept: 200 presses in a row keep the position correct; reader and lock screen agree; correct after reboot.
 
 **M4 Web novels.** Syosetu, offline cache, random picks, save.
