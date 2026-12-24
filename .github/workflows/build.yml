@@ -24,11 +24,6 @@ jobs:
           test -x "$generator"
           "$generator" --version
           "$generator" generate
-      - name: Run simulator tests
-        run: |
-          xcodebuild -project LockReader.xcodeproj -scheme LockReader \
-            -destination 'platform=iOS Simulator,name=iPhone 16,OS=18.5' \
-            -parallel-testing-enabled NO -derivedDataPath "$RUNNER_TEMP/simulator" test
       - name: Build device IPA
         run: |
           build_dir="$RUNNER_TEMP/device"
@@ -53,3 +48,8 @@ jobs:
           name: LockReader-M0
           path: ${{ runner.temp }}/LockReader-M0.ipa
           if-no-files-found: error
+      - name: Run simulator tests
+        run: |
+          xcodebuild -project LockReader.xcodeproj -scheme LockReader \
+            -destination 'platform=iOS Simulator,name=iPhone 16,OS=18.5' \
+            -parallel-testing-enabled NO -derivedDataPath "$RUNNER_TEMP/simulator" test
