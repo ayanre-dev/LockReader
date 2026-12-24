@@ -6,6 +6,7 @@ import WebKit
 final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
     @Published private(set) var book: ReaderBook?
     @Published private(set) var ready = false
+    @Published private(set) var canRetry = false
     @Published private(set) var busy = false
     @Published private(set) var chapterID: String?
     @Published private(set) var pageNumber: Int?
@@ -20,10 +21,15 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
     private let messages: ReaderMessageHandler
     private var position: ReadingPosition?
     private var sequence: UInt64 = 0
-    private var loadingBookID: String?
+    private var loadingNavigation: WKNavigation?
+    private let chapterHTML: (ReaderBook.Chapter) -> String?
     private var restored = false
 
-    init(directory: URL? = nil, resources: Bundle = .main) {
+    init(
+        directory: URL? = nil, resources: Bundle = .main,
+        chapterHTML: @escaping (ReaderBook.Chapter) -> String? = { $0.html }
+    ) {
+        self.chapterHTML = chapterHTML
         let dataDirectory = directory ?? URL.applicationSupportDirectory.appendingPathComponent("LockReader")
         store = ReadingStore(directory: dataDirectory)
         self.resources = resources
@@ -83,7 +89,8 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
 
     private func install(_ book: ReaderBook, position: ReadingPosition?) {
         ready = false
-        loadingBookID = nil
+        loadingNavigation = nil
+        canRetry = false
         pageNumber = nil
         pageCount = nil
         self.position = position
@@ -92,13 +99,18 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
     }
 
     func prepareWebView() {
-        guard let id = book?.id, id != loadingBookID else { return }
+        guard book != nil, loadingNavigation == nil, !ready else { return }
+        canRetry = false
+        errorMessage = nil
         do {
             let source = try shell()
-            loadingBookID = id
-            webView.loadHTMLString(source, baseURL: nil)
+            guard let navigation = webView.loadHTMLString(source, baseURL: nil) else {
+                loadFailed("Could not open the reader. Try again.")
+                return
+            }
+            loadingNavigation = navigation
         } catch {
-            errorMessage = "The bundled reader could not be loaded."
+            loadFailed("The bundled reader could not be loaded.")
         }
     }
 
@@ -130,7 +142,7 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
             _ = try await webView.callAsyncJavaScript(source, arguments: arguments, in: nil, contentWorld: .page)
             return true
         } catch {
-            errorMessage = "Could not display this page."
+            if ready { loadFailed("Could not display this page. Try again.") }
             return false
         }
     }
@@ -152,7 +164,8 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
         guard let book, message.frameInfo.isMainFrame else { return (nil, "Invalid reader request") }
         if message.name == "chapter", let index = message.body as? Int,
            book.chapters.indices.contains(index) {
-            return (book.chapters[index].html, nil)
+            guard let html = chapterHTML(book.chapters[index]) else { return (nil, "Chapter unavailable") }
+            return (html, nil)
         }
         if message.name == "reader", let body = message.body as? [String: Any],
            body["type"] as? String == "page", let page = body["page"] as? Int,
@@ -178,7 +191,7 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        guard let book, book.id == loadingBookID, !ready else { return }
+        guard let book, let navigation, navigation === loadingNavigation, !ready else { return }
         let options: [String: Any] = [
             "bookID": book.id, "chapters": book.chapters.map(\.id),
             "vertical": vertical, "fontSize": fontSize
@@ -196,9 +209,12 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
                     "return await LockReader.open(options, saved)",
                     arguments: ["options": options, "saved": saved], in: nil, contentWorld: .page
                 )
-                if self.book?.id == book.id { ready = true }
+                guard navigation === loadingNavigation else { return }
+                loadingNavigation = nil
+                ready = true
             } catch {
-                errorMessage = "This chapter could not be opened by the reader."
+                guard navigation === loadingNavigation else { return }
+                loadFailed("This chapter could not be opened by the reader. Try again.")
             }
         }
     }
@@ -216,10 +232,25 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
         decisionHandler(permitted ? .allow : .cancel)
     }
 
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        guard let navigation, navigation === loadingNavigation else { return }
+        loadFailed("The reader could not load this chapter. Try again.")
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        self.webView(webView, didFail: navigation, withError: error)
+    }
+
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        guard book != nil else { return }
+        loadFailed("The reader closed unexpectedly. Try again to continue.")
+    }
+
+    private func loadFailed(_ message: String) {
+        loadingNavigation = nil
         ready = false
-        loadingBookID = nil
-        errorMessage = "The reader closed unexpectedly. Reopen the chapter to continue."
+        canRetry = true
+        errorMessage = message
     }
 
     private func shell() throws -> String {

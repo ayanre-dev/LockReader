@@ -15,6 +15,9 @@ struct ReaderScreen: View {
                                 .gesture(turnGesture(width: geometry.size.width))
                         }
                         .accessibilityHidden(true)
+                    } else if reader.canRetry {
+                        Button("Retry chapter", action: reader.prepareWebView)
+                            .buttonStyle(.borderedProminent)
                     } else {
                         ProgressView("Opening chapter…")
                     }

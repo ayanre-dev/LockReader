@@ -42,6 +42,11 @@ Accept: ruby, images and chapter jumps are correct; position survives relaunch a
 **M2 Library.** Import, covers, delete, TOC, search, bookmarks, settings.
 Accept: bad, DRM-protected, huge and duplicate files give a clear message and never crash.
 
+- Store chapter content and image resources separately to avoid decoding the entire book on open.
+- Keep an independent saved position for each book.
+- Persist writing direction and text size across app relaunches.
+- Preserve a safe subset of publisher styling, including emphasis dots, sideways-set numbers, and special-character images.
+
 **M3 Lock screen.** Live Activity, session timer, images.
 Accept: 200 presses in a row keep the position correct; reader and lock screen agree; correct after reboot.
 

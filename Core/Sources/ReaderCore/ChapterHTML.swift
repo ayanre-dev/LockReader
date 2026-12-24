@@ -50,7 +50,7 @@ struct ChapterHTML {
                 index(node, descendants: true)
                 let markup = try node.children.map { try render($0) }.joined()
                 block(markup, tag: node.name.hasPrefix("h") ? node.name : "p")
-            } else if case .element(let node) = part, node.name == "img" {
+            } else if case .element(let node) = part, ["img", "svg"].contains(node.name) {
                 flush(&pending)
                 index(node, descendants: false)
                 block(try render(part), tag: "figure")
@@ -76,17 +76,27 @@ struct ChapterHTML {
         switch part {
         case .text(let text): return Self.escape(text)
         case .element(let node):
+            if node.name == "svg" {
+                // EPUB illustrations often wrap raster art in SVG. Rebuild only direct image children.
+                let description = node.direct("title").first.map(Self.baseText) ?? ""
+                return try node.direct("image").map { child in
+                    try raster(child.attributes["href"] ?? child.attributes["xlink:href"], alt: description)
+                }.joined()
+            }
             guard !Self.discard.contains(node.name) else { return "" }
             if node.name == "img" {
-                guard let source = node.attributes["src"], let url = try image(source) else { return "" }
-                let alt = Self.escape(node.attributes["alt"] ?? "")
-                return "<img src=\"\(url)\" alt=\"\(alt)\">"
+                return try raster(node.attributes["src"], alt: node.attributes["alt"] ?? "")
             }
             if node.name == "br" { return "<br>" }
             let children = try node.children.map { try render($0) }.joined()
             guard Self.inline.contains(node.name) else { return children }
             return "<\(node.name)>\(children)</\(node.name)>"
         }
+    }
+
+    private func raster(_ source: String?, alt: String) throws -> String {
+        guard let source, let url = try image(source) else { return "" }
+        return "<img src=\"\(url)\" alt=\"\(Self.escape(alt))\">"
     }
 
     static func baseText(_ node: BookXML.Element) -> String {

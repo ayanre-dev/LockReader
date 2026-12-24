@@ -132,6 +132,27 @@
             configuration.fontSize = fontSize;
             await build(current);
         }),
+        visibleCharacter(location) {
+            const frame = paginator?.getContents()[0];
+            if (!frame || configuration.chapters[frame.index] !== location.chapterID) return null;
+            const doc = frame.doc;
+            const first = positions.anchor(doc, location);
+            const next = positions.anchor(doc, { ...location, charOffset: location.charOffset + 1 });
+            const iframe = doc.defaultView.frameElement;
+            if (!(first instanceof doc.defaultView.Range) || !(next instanceof doc.defaultView.Range) || !iframe) {
+                return null;
+            }
+            first.setEnd(next.startContainer, next.startOffset);
+            const bounds = iframe.getBoundingClientRect();
+            const viewport = paginator.getBoundingClientRect();
+            const visible = Array.from(first.getClientRects()).some(rect =>
+                Math.max(rect.left + bounds.left, bounds.left, viewport.left, 0)
+                    < Math.min(rect.right + bounds.left, bounds.right, viewport.right, innerWidth) &&
+                Math.max(rect.top + bounds.top, bounds.top, viewport.top, 0)
+                    < Math.min(rect.bottom + bounds.top, bounds.bottom, viewport.bottom, innerHeight)
+            );
+            return visible ? first.toString() || null : null;
+        },
         inspect() {
             const doc = paginator?.getContents()[0]?.doc;
             return {

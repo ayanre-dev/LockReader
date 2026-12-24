@@ -1,3 +1,4 @@
+import ReaderCore
 import UIKit
 import WebKit
 import XCTest
@@ -59,6 +60,127 @@ final class ReaderWebTests: XCTestCase {
         let section = try await inspect(reader)
         XCTAssertEqual((section["position"] as? [String: Any])?["chapterID"] as? String, link.chapterID)
         XCTAssertEqual((section["position"] as? [String: Any])?["blockIndex"] as? Int, link.blockIndex)
+    }
+
+    @MainActor
+    func testSavedGlyphIsVisibleAfterDelayedReflowAndReopen() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let reader = ReaderController(directory: directory)
+        let window = try show(reader)
+        defer { window.isHidden = true }
+        let opened = await reader.open(try EPUBTests.fixture("Reader-Review"))
+        XCTAssertTrue(opened)
+        reader.prepareWebView()
+        try await waitFor { reader.ready }
+        let view = try await inspect(reader)
+        XCTAssertEqual(view["imageLoaded"] as? Bool, true)
+
+        let location = ReadingPosition(bookID: try XCTUnwrap(reader.book?.id),
+                                       chapterID: "ch1", blockIndex: 44, charOffset: 0)
+        await reader.jump(to: location.chapterID, blockIndex: location.blockIndex)
+        let original = try await visibleCharacter(reader, location)
+        XCTAssertEqual(original, "段")
+
+        await reader.layout(vertical: false, fontSize: 28)
+        try await Task.sleep(for: .milliseconds(500))
+        let reflowed = try await visibleCharacter(reader, location)
+        XCTAssertEqual(reflowed, original)
+
+        let store = ReadingStore(directory: directory)
+        let book = try XCTUnwrap(reader.book)
+        for _ in 0..<30 {
+            if await store.loadPosition(for: book) == location { break }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        let saved = await store.loadPosition(for: book)
+        XCTAssertEqual(saved, location)
+
+        window.isHidden = true
+        let relaunched = ReaderController(directory: directory)
+        let newWindow = try show(relaunched)
+        defer { newWindow.isHidden = true }
+        await relaunched.restore()
+        relaunched.prepareWebView()
+        try await waitFor { relaunched.ready }
+        try await Task.sleep(for: .milliseconds(500))
+        let reopened = try await visibleCharacter(relaunched, location)
+        XCTAssertEqual(reopened, original)
+
+        // The probe must reject an offscreen glyph, even in the same chapter.
+        await relaunched.jump(to: location.chapterID)
+        let offscreen = try await visibleCharacter(relaunched, location)
+        XCTAssertNil(offscreen)
+    }
+
+    @MainActor
+    func testRetryAfterChapterFailureAndProcessTermination() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        var failFirst = true
+        let reader = ReaderController(directory: directory, chapterHTML: { chapter in
+            if failFirst {
+                failFirst = false
+                return nil
+            }
+            return chapter.html
+        })
+        let window = try show(reader)
+        defer { window.isHidden = true }
+        let opened = await reader.open(try EPUBTests.fixture("Reader-Review"))
+        XCTAssertTrue(opened)
+        reader.prepareWebView()
+        try await waitFor { reader.canRetry }
+        XCTAssertFalse(reader.ready)
+
+        reader.prepareWebView()
+        try await waitFor { reader.ready }
+        reader.webViewWebContentProcessDidTerminate(reader.webView)
+        XCTAssertTrue(reader.canRetry)
+        XCTAssertFalse(reader.ready)
+
+        reader.prepareWebView()
+        try await waitFor { reader.ready }
+        let view = try await inspect(reader)
+        XCTAssertEqual(view["writingMode"] as? String, "vertical-rl")
+    }
+
+    @MainActor
+    private func show(_ reader: ReaderController) throws -> UIWindow {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 385, height: 620)
+        let host = UIViewController()
+        window.rootViewController = host
+        host.view.addSubview(reader.webView)
+        reader.webView.frame = window.bounds
+        window.isHidden = false
+        return window
+    }
+
+    @MainActor
+    private func waitFor(_ condition: () -> Bool) async throws {
+        for _ in 0..<120 {
+            if condition() { return }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        throw ReaderStateTimeout()
+    }
+
+    private struct ReaderStateTimeout: LocalizedError {
+        var errorDescription: String? { "Timed out waiting for the reader state." }
+    }
+
+    @MainActor
+    private func visibleCharacter(_ reader: ReaderController, _ position: ReadingPosition) async throws -> String? {
+        try await reader.webView.callAsyncJavaScript(
+            "return LockReader.visibleCharacter(location)",
+            arguments: ["location": [
+                "chapterID": position.chapterID, "blockIndex": position.blockIndex,
+                "charOffset": position.charOffset
+            ]],
+            in: nil, contentWorld: .page
+        ) as? String
     }
 
     @MainActor

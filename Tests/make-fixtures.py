@@ -80,6 +80,13 @@ def book(filename, chapters, paragraphs, encryption=None, unsafe_path=None):
             body = [f"<h1>第{chapter}章 文字組み</h1>",
                     '<figure><img src="picture.png" alt="青と黄色の見本"/></figure>',
                     '<p><ruby>青空<rp>（</rp><rt>あおぞら</rt><rp>）</rp></ruby>を見上げた。</p>']
+            if filename == "Reader-Review.epub":
+                body[1] = ('<svg xmlns="http://www.w3.org/2000/svg" '
+                           'xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 112 64">'
+                           '<title>青と黄色の見本</title><image xlink:href="picture.png"/>'
+                           '<image href="https://example.invalid/remote.svg"/>'
+                           '<script>document.documentElement.dataset.evil = "yes";</script>'
+                           '<foreignObject><img src="picture.png"/></foreignObject></svg>')
             if chapter == 1:
                 body += [
                     '<script>document.documentElement.dataset.evil = "yes";</script>',
@@ -95,6 +102,7 @@ def book(filename, chapters, paragraphs, encryption=None, unsafe_path=None):
 
 
 book("Japanese-Small.epub", 3, 28)
+book("Reader-Review.epub", 2, 60)
 book("Japanese-Large.epub", 64, 96)
 book("Protected.epub", 1, 1, encryption=DRM)
 book("Obfuscated-Font.epub", 1, 1, encryption=FONT)

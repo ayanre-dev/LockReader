@@ -26,6 +26,16 @@ final class EPUBTests: XCTestCase {
         XCTAssertEqual(try EPUB.open(Self.fixture("Japanese-Large")).chapters.count, 64)
     }
 
+    func testSVGWrapperRetainsOnlyLocalRasterIllustration() throws {
+        let book = try EPUB.open(Self.fixture("Reader-Review"))
+        let html = try XCTUnwrap(book.chapters.first?.html)
+        XCTAssertEqual(html.components(separatedBy: "data:image/png;base64,").count, 2)
+        XCTAssertTrue(html.contains("alt=\"青と黄色の見本\""))
+        for forbidden in ["<svg", "foreignObject", "<script", "example.invalid"] {
+            XCTAssertFalse(html.contains(forbidden), forbidden)
+        }
+    }
+
     func testRejectsProtectedMalformedAndUnsafeArchives() throws {
         for (name, expected) in [("Protected", EPUBError.protected), ("Invalid", .invalid), ("Unsafe-Path", .invalid)] {
             XCTAssertThrowsError(try EPUB.open(Self.fixture(name))) { error in
