@@ -1,0 +1,55 @@
+name: LockReader M0
+on: [push, pull_request, workflow_dispatch]
+
+permissions:
+  contents: read
+
+jobs:
+  m0:
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+      XCODEGEN_VERSION: "2.44.1"
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Generate Xcode project
+        run: |
+          xcodebuild -version
+          tool_dir="$RUNNER_TEMP/xcodegen"
+          mkdir -p "$tool_dir"
+          curl -fsSL "https://github.com/yonaskolb/XcodeGen/releases/download/$XCODEGEN_VERSION/xcodegen.zip" -o "$tool_dir/tool.zip"
+          unzip -q "$tool_dir/tool.zip" -d "$tool_dir"
+          generator="$(find "$tool_dir" -type f -name xcodegen -print)"
+          test -x "$generator"
+          "$generator" --version
+          "$generator" generate
+      - name: Run simulator tests
+        run: |
+          xcodebuild -project LockReader.xcodeproj -scheme LockReader \
+            -destination 'platform=iOS Simulator,name=iPhone 16,OS=18.5' \
+            -parallel-testing-enabled NO -derivedDataPath "$RUNNER_TEMP/simulator" test
+      - name: Build device IPA
+        run: |
+          build_dir="$RUNNER_TEMP/device"
+          xcodebuild -project LockReader.xcodeproj -scheme LockReader \
+            -configuration Release -destination 'generic/platform=iOS' \
+            -derivedDataPath "$build_dir" CODE_SIGNING_ALLOWED=NO build
+
+          staging="$RUNNER_TEMP/ipa"
+          mkdir -p "$staging/Payload"
+          ditto "$build_dir/Build/Products/Release-iphoneos/LockReader.app" "$staging/Payload/LockReader.app"
+          app="$staging/Payload/LockReader.app"
+          widget="$app/PlugIns/LockReaderWidget.appex"
+          test -d "$widget"
+          codesign --force --sign - --entitlements Config/Widget.entitlements "$widget"
+          codesign --force --sign - --entitlements Config/App.entitlements "$app"
+          codesign --verify --deep --strict "$app"
+          cd "$staging"
+          zip -qry "$RUNNER_TEMP/LockReader-M0.ipa" Payload
+      - name: Upload IPA
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: LockReader-M0
+          path: ${{ runner.temp }}/LockReader-M0.ipa
+          if-no-files-found: error
