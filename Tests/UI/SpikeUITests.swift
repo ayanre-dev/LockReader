@@ -13,10 +13,12 @@ final class SpikeUITests: XCTestCase {
         XCTAssertTrue(["Sample A", "Sample B"].contains(original))
         app.buttons["Change app text"].tap()
         let changed = original == "Sample A" ? "Sample B" : "Sample A"
-        XCTAssertEqual(sample.label, changed)
+        let updated = app.staticTexts.matching(identifier: "app-sample")
+            .matching(NSPredicate(format: "label == %@", changed)).firstMatch
+        XCTAssertTrue(updated.waitForExistence(timeout: 5))
 
         app.terminate()
         app.launch()
-        XCTAssertEqual(sample.label, changed)
+        XCTAssertTrue(updated.waitForExistence(timeout: 5))
     }
 }

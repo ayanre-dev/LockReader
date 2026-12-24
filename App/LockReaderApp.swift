@@ -10,15 +10,18 @@ struct LockReaderApp: App {
 
 private struct SpikeView: View {
     @Environment(\.scenePhase) private var scenePhase
-    @AppStorage("app-sample") private var sample = SampleText.first
+    @AppStorage("app-sample") private var storedSample = SampleText.first.rawValue
     @State private var groupStatus = WidgetStore.appStatus(store: WidgetStore.resolve())
     @State private var activityStatus = ""
+
+    private var sample: SampleText { SampleText(rawValue: storedSample) ?? .first }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("LockReader Test").font(.title)
             Text(sample.rawValue).accessibilityIdentifier("app-sample")
-            Button("Change app text") { sample = sample.next }
+            Button("Change app text") { storedSample = sample.next.rawValue }
+                .buttonStyle(.borderedProminent)
             Text(groupStatus).accessibilityIdentifier("app-group-status")
             Button("Start Live Activity", action: startActivity)
             if !activityStatus.isEmpty { Text(activityStatus) }
