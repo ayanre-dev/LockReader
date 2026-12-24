@@ -7,10 +7,17 @@
     let configuration;
     let current;
     let restoring = false;
+    let chapterFailure = null;
     let queue = Promise.resolve();
 
     function serial(operation) {
-        const result = queue.then(operation);
+        const result = queue.then(async () => {
+            chapterFailure = null;
+            const value = await operation();
+            // Foliate logs some section-load errors and resolves its operation anyway.
+            if (chapterFailure) throw chapterFailure;
+            return value;
+        });
         queue = result.catch(() => {});
         return result;
     }
@@ -49,7 +56,13 @@
         let url;
         return {
             async load() {
-                const html = await messages.chapter.postMessage(index);
+                let html;
+                try {
+                    html = await messages.chapter.postMessage(index);
+                } catch (error) {
+                    chapterFailure = error;
+                    throw error;
+                }
                 const document = `<!doctype html><html lang="ja"><head><meta charset="utf-8">
                     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:">
                     <style>${style}</style></head><body>${html}</body></html>`;
@@ -64,7 +77,7 @@
     }
 
     function afterRelocation(event) {
-        if (restoring || event.target !== paginator) return;
+        if (restoring || chapterFailure || event.target !== paginator) return;
         reportPage();
         const { index, range, reason } = event.detail;
         const chapterID = configuration.chapters[index];
@@ -85,6 +98,7 @@
         try {
             const target = { index, anchor: doc => positions.anchor(doc, location) };
             await paginator.goTo(target);
+            if (chapterFailure) throw chapterFailure;
             const doc = paginator.getContents()[0]?.doc;
             if (!doc?.querySelector("[data-block]")) throw new Error("Chapter failed to render");
             await Promise.allSettled([

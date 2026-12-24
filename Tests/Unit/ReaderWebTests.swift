@@ -117,10 +117,9 @@ final class ReaderWebTests: XCTestCase {
     func testRetryAfterChapterFailureAndProcessTermination() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
-        var failFirst = true
+        var failures = Set(["ch1", "ch2"])
         let reader = ReaderController(directory: directory, chapterHTML: { chapter in
-            if failFirst {
-                failFirst = false
+            if failures.remove(chapter.id) != nil {
                 return nil
             }
             return chapter.html
@@ -135,6 +134,15 @@ final class ReaderWebTests: XCTestCase {
 
         reader.prepareWebView()
         try await waitFor { reader.ready }
+        await reader.jump(to: "ch2")
+        XCTAssertTrue(reader.canRetry)
+        XCTAssertEqual(reader.chapterID, "ch1")
+
+        reader.prepareWebView()
+        try await waitFor { reader.ready }
+        await reader.jump(to: "ch2")
+        XCTAssertEqual(reader.chapterID, "ch2")
+
         reader.webViewWebContentProcessDidTerminate(reader.webView)
         XCTAssertTrue(reader.canRetry)
         XCTAssertFalse(reader.ready)
