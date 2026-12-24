@@ -1,4 +1,3 @@
-import ActivityKit
 import SwiftUI
 
 @main
@@ -21,7 +20,9 @@ private struct SpikeView: View {
             Text(sample.rawValue).accessibilityIdentifier("app-sample")
             Button("Change app text") { Task { await SampleSync.change() } }
                 .buttonStyle(.borderedProminent)
-            Button("Start Live Activity", action: startActivity)
+            Button("Start Live Activity") {
+                Task { activityStatus = await SampleSync.startActivity() }
+            }
             if !activityStatus.isEmpty { Text(activityStatus) }
         }
         .padding()
@@ -29,26 +30,6 @@ private struct SpikeView: View {
             if scenePhase == .active {
                 Task { await SampleSync.refreshActivity() }
             }
-        }
-    }
-
-    private func startActivity() {
-        if !Activity<SpikeActivity>.activities.isEmpty {
-            activityStatus = "Live Activity is running."
-            return
-        }
-        guard ActivityAuthorizationInfo().areActivitiesEnabled else {
-            activityStatus = "Live Activities are disabled."
-            return
-        }
-        do {
-            let content = ActivityContent(
-                state: SpikeActivity.ContentState(sample: SampleText.current()), staleDate: nil
-            )
-            _ = try Activity<SpikeActivity>.request(attributes: SpikeActivity(), content: content, pushType: nil)
-            activityStatus = "Live Activity is running."
-        } catch {
-            activityStatus = "Could not start the Live Activity."
         }
     }
 }
