@@ -52,6 +52,28 @@ jobs:
           if-no-files-found: error
       - name: Run simulator tests
         run: |
+          derived="$RUNNER_TEMP/simulator"
+          destination='platform=iOS Simulator,name=iPhone 16,OS=18.5'
           xcodebuild -project LockReader.xcodeproj -scheme LockReader \
-            -destination 'platform=iOS Simulator,name=iPhone 16,OS=18.5' \
-            -parallel-testing-enabled NO -derivedDataPath "$RUNNER_TEMP/simulator" test
+            -destination "$destination" -parallel-testing-enabled NO \
+            -derivedDataPath "$derived" build-for-testing
+
+          # Xcode 16.4's iOS 18.5 simulator cannot find the WebKit Swift overlay.
+          # Use the overlay shipped with this simulator, never in the device IPA.
+          # https://bugs.webkit.org/show_bug.cgi?id=293831
+          runtime="$(xcrun simctl list runtimes -j | python3 -c '
+          import json, sys
+          for item in json.load(sys.stdin)["runtimes"]:
+              if item["identifier"] == "com.apple.CoreSimulator.SimRuntime.iOS-18-5" and item["isAvailable"]:
+                  print(item["bundlePath"])
+                  break
+          else:
+              sys.exit("iOS 18.5 simulator runtime unavailable")
+          ')"
+          overlay="$runtime/Contents/Resources/RuntimeRoot/System/Cryptexes/OS/usr/lib/swift/libswiftWebKit.dylib"
+          test -f "$overlay"
+          ln -sf "$overlay" "$derived/Build/Products/Debug-iphonesimulator/libswiftWebKit.dylib"
+
+          xcodebuild -project LockReader.xcodeproj -scheme LockReader \
+            -destination "$destination" -parallel-testing-enabled NO \
+            -derivedDataPath "$derived" test-without-building
