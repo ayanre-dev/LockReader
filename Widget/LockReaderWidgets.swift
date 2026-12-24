@@ -24,15 +24,17 @@ private struct SpikeTimeline: TimelineProvider {
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<WidgetEntry>) -> Void) {
-        completion(Timeline(entries: [entry()], policy: .never))
+        completion(Timeline(entries: [entry(confirmRead: !context.isPreview)], policy: .never))
     }
 
-    private func entry() -> WidgetEntry {
+    private func entry(confirmRead: Bool = false) -> WidgetEntry {
         guard let store = WidgetStore.resolve() else {
             return WidgetEntry(status: "Widget unavailable")
         }
         do {
-            return WidgetEntry(sample: try store.read() ?? .first)
+            let sample = try store.read()
+            if sample != nil, confirmRead { try? store.confirmWidgetRead() }
+            return WidgetEntry(sample: sample ?? .first)
         } catch {
             return WidgetEntry(status: "Could not read text")
         }
@@ -45,7 +47,7 @@ private struct LockScreenWidget: Widget {
             VStack(alignment: .leading, spacing: 2) {
                 if let sample = entry.sample {
                     Text(sample.rawValue).font(.caption)
-                    Button("Change text", intent: ChangeWidgetText()).font(.caption)
+                    Button("Change text", intent: ChangeSampleText()).font(.caption)
                 } else {
                     Text(entry.status).font(.caption)
                 }
@@ -64,7 +66,7 @@ private struct SpikeLiveActivity: Widget {
             HStack {
                 Text(context.state.sample.rawValue)
                 Spacer()
-                Button("Change text", intent: ChangeActivityText())
+                Button("Change text", intent: ChangeSampleText())
             }
             .padding()
         } dynamicIsland: { context in
@@ -73,7 +75,7 @@ private struct SpikeLiveActivity: Widget {
                     Text(context.state.sample.rawValue)
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    Button("Change text", intent: ChangeActivityText())
+                    Button("Change text", intent: ChangeSampleText())
                 }
             } compactLeading: {
                 Image(systemName: "book")

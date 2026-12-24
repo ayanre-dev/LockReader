@@ -71,18 +71,27 @@ struct WidgetStore {
         }
     }
 
-    func advance() throws {
-        let next = try (read() ?? .first).next
-        try JSONEncoder().encode(next).write(to: file, options: .atomic)
+    private var receipt: URL { container.appendingPathComponent("widget-read-confirmed") }
+
+    func publish(_ sample: SampleText) throws -> Bool {
+        guard (try? read()) != sample else { return false }
+        try JSONEncoder().encode(sample).write(to: file, options: .atomic)
+        return true
+    }
+
+    func confirmWidgetRead() throws {
+        if !FileManager.default.fileExists(atPath: receipt.path) {
+            try Data().write(to: receipt, options: .atomic)
+        }
     }
 
     static func appStatus(store: Self?) -> String {
         guard let store else { return "App Group: unavailable for this install" }
         do {
-            if let text = try store.read() {
-                return "App Group: working (widget wrote \(text.rawValue))"
+            if try store.read() != nil, FileManager.default.fileExists(atPath: store.receipt.path) {
+                return "App Group: working"
             }
-            return "App Group: awaiting widget button press"
+            return "App Group: awaiting widget refresh"
         } catch {
             return "App Group: could not read widget text"
         }

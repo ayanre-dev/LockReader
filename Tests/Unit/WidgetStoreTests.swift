@@ -50,13 +50,16 @@ final class WidgetStoreTests: XCTestCase {
 
         let store = WidgetStore(container: directory)
         XCTAssertNil(try store.read())
-        XCTAssertEqual(WidgetStore.appStatus(store: store), "App Group: awaiting widget button press")
+        XCTAssertEqual(WidgetStore.appStatus(store: store), "App Group: awaiting widget refresh")
         XCTAssertEqual(WidgetStore.appStatus(store: nil), "App Group: unavailable for this install")
-        try store.advance()
+        XCTAssertTrue(try store.publish(.second))
+        XCTAssertFalse(try store.publish(.second))
         let reopened = WidgetStore(container: directory)
         XCTAssertEqual(try reopened.read(), .second)
-        XCTAssertEqual(WidgetStore.appStatus(store: reopened), "App Group: working (widget wrote Sample B)")
-        try reopened.advance()
-        XCTAssertEqual(try store.read(), .first)
+        XCTAssertEqual(WidgetStore.appStatus(store: store), "App Group: awaiting widget refresh")
+        try reopened.confirmWidgetRead()
+        XCTAssertEqual(WidgetStore.appStatus(store: store), "App Group: working")
+        XCTAssertTrue(try store.publish(.first))
+        XCTAssertEqual(try reopened.read(), .first)
     }
 }

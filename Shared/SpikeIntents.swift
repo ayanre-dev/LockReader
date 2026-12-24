@@ -1,6 +1,7 @@
 import ActivityKit
 import AppIntents
 import Foundation
+import WidgetKit
 
 struct SpikeActivity: ActivityAttributes {
     struct ContentState: Codable, Hashable {
@@ -9,42 +10,66 @@ struct SpikeActivity: ActivityAttributes {
 }
 
 enum SpikeIntentError: LocalizedError {
-    case appGroupUnavailable
     case widgetWriteFailed
 
-    var errorDescription: String? {
-        switch self {
-        case .appGroupUnavailable: "The App Group is unavailable for this install."
-        case .widgetWriteFailed: "Could not save the widget text."
-        }
-    }
+    var errorDescription: String? { "Could not sync the widget text." }
 }
 
-struct ChangeWidgetText: AppIntent {
-    static let title: LocalizedStringResource = "Change widget text"
+struct ChangeSampleText: LiveActivityIntent {
+    static let title: LocalizedStringResource = "Change sample text"
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        guard let store = WidgetStore.resolve() else { throw SpikeIntentError.appGroupUnavailable }
+        try await SampleSync.change()
+        return .result()
+    }
+}
+
+// Both intent buttons execute in the app process, including from the Lock Screen.
+@MainActor
+enum SampleSync {
+    static let defaultsKey = "app-sample"
+
+    static var current: SampleText {
+        let saved = UserDefaults.standard.string(forKey: defaultsKey)
+        return saved.flatMap(SampleText.init(rawValue:)) ?? .first
+    }
+
+    static func change() async throws {
+        try await publish(current.next)
+    }
+
+    static func refresh() async throws {
+        try await publish(current)
+    }
+
+    private static func publish(_ sample: SampleText) async throws {
+        let widgetChanged: Bool
         do {
-            try store.advance()
+            widgetChanged = try WidgetStore.resolve()?.publish(sample) ?? false
         } catch {
             throw SpikeIntentError.widgetWriteFailed
         }
-        // WidgetKit reloads the timeline after the intent finishes.
-        return .result()
-    }
-}
-
-struct ChangeActivityText: LiveActivityIntent {
-    static let title: LocalizedStringResource = "Change Live Activity text"
-
-    @MainActor
-    func perform() async throws -> some IntentResult {
-        if let activity = Activity<SpikeActivity>.activities.first {
-            let state = SpikeActivity.ContentState(sample: activity.content.state.sample.next)
-            await activity.update(ActivityContent(state: state, staleDate: nil))
+        if current != sample {
+            UserDefaults.standard.set(sample.rawValue, forKey: defaultsKey)
         }
-        return .result()
+        if widgetChanged {
+            WidgetCenter.shared.reloadTimelines(ofKind: WidgetStore.kind)
+        }
+
+        for activity in Activity<SpikeActivity>.activities {
+            var target = current
+            while activity.content.state.sample != target {
+                let content = ActivityContent(
+                    state: SpikeActivity.ContentState(sample: target), staleDate: nil
+                )
+                await activity.update(content)
+
+                // A newer press can arrive while ActivityKit applies the update.
+                let latest = current
+                if latest == target { break }
+                target = latest
+            }
+        }
     }
 }
