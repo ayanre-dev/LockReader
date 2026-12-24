@@ -1,0 +1,95 @@
+"""Generate the small EPUBs used by LockReader. All content is original test data."""
+import json
+import struct
+import zipfile
+import zlib
+from pathlib import Path
+
+ROOT = Path(__file__).with_name("Fixtures")
+ROOT.mkdir(exist_ok=True)
+NS = 'xmlns="http://www.w3.org/1999/xhtml"'
+CONTAINER = """<?xml version="1.0"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+<rootfiles><rootfile full-path="OPS/book.opf" media-type="application/oebps-package+xml"/></rootfiles>
+</container>"""
+DRM = """<encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+<EncryptedData xmlns="http://www.w3.org/2001/04/xmlenc#">
+<EncryptionMethod Algorithm="http://www.w3.org/2001/04/xmlenc#aes128-cbc"/>
+<CipherData><CipherReference URI="OPS/chapter1.xhtml"/></CipherData>
+</EncryptedData></encryption>"""
+FONT = DRM.replace("http://www.w3.org/2001/04/xmlenc#aes128-cbc",
+                   "http://www.idpf.org/2008/embedding").replace("chapter1.xhtml", "test.otf")
+
+
+def png():
+    def chunk(name, data):
+        return struct.pack(">I", len(data)) + name + data + struct.pack(">I", zlib.crc32(name + data))
+
+    width, height = 112, 64
+    pixels = b"".join(b"\0" + bytes([60, 125, 169] * (width // 2) + [234, 178, 92] * (width // 2))
+                      for _ in range(height))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">2I5B", width, height, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(pixels)) + chunk(b"IEND", b""))
+
+
+def write(archive, name, contents, compressed=True):
+    info = zipfile.ZipInfo(name, date_time=(2024, 1, 1, 0, 0, 0))
+    info.compress_type = zipfile.ZIP_DEFLATED if compressed else zipfile.ZIP_STORED
+    archive.writestr(info, contents)
+
+
+def book(filename, chapters, paragraphs, encryption=None, unsafe_path=None):
+    manifest = ['<item id="picture" href="picture.png" media-type="image/png"/>']
+    if encryption == FONT:
+        manifest.append('<item id="font" href="test.otf" media-type="font/otf"/>')
+    spine = []
+    for chapter in range(1, chapters + 1):
+        manifest.append(f'<item id="ch{chapter}" href="chapter{chapter}.xhtml" media-type="application/xhtml+xml"/>')
+        spine.append(f'<itemref idref="ch{chapter}"/>')
+    package = f"""<?xml version="1.0" encoding="UTF-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">
+<metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">urn:lockreader:{filename}</dc:identifier>
+<dc:title>文字組みテスト</dc:title><dc:language>ja</dc:language><meta property="dcterms:modified">2024-01-01T00:00:00Z</meta>
+</metadata><manifest>{''.join(manifest)}</manifest><spine page-progression-direction="rtl">{''.join(spine)}</spine></package>"""
+    with zipfile.ZipFile(ROOT / filename, "w") as archive:
+        write(archive, "mimetype", "application/epub+zip", compressed=False)
+        write(archive, "META-INF/container.xml", CONTAINER)
+        write(archive, "OPS/book.opf", package)
+        write(archive, "OPS/picture.png", png())
+        if encryption:
+            write(archive, "META-INF/encryption.xml", encryption)
+        if encryption == FONT:
+            write(archive, "OPS/test.otf", b"placeholder obfuscated font ignored by the reader")
+        if unsafe_path:
+            write(archive, unsafe_path, "test")
+        for chapter in range(1, chapters + 1):
+            body = [f"<h1>第{chapter}章 文字組み</h1>",
+                    '<figure><img src="picture.png" alt="青と黄色の見本"/></figure>',
+                    '<p><ruby>青空<rp>（</rp><rt>あおぞら</rt><rp>）</rp></ruby>を見上げた。</p>']
+            if chapter == 1:
+                body += [
+                    '<script>document.documentElement.dataset.evil = "yes";</script>',
+                    '<img src="https://example.invalid/remote.png" alt="remote"/>',
+                    '<p onclick="document.documentElement.dataset.evil = &quot;yes&quot;">安全な本文。</p>',
+                    '<style>@import url("https://example.invalid/reader.css");</style>',
+                ]
+            for idx in range(1, paragraphs + 1):
+                body.append(f"<p>段落{chapter}の{idx}。小さな庭に青い光が差し、丸い石の上を影がゆっくり動く。"
+                            "次の行では風が止まり、紙の端が静かに戻る。言葉の間合いを一つずつ確かめる。</p>")
+            write(archive, f"OPS/chapter{chapter}.xhtml",
+                  f'<html {NS} lang="ja"><head><title>章</title></head><body>{"".join(body)}</body></html>')
+
+
+book("Japanese-Small.epub", 3, 28)
+book("Japanese-Large.epub", 64, 96)
+book("Protected.epub", 1, 1, encryption=DRM)
+book("Obfuscated-Font.epub", 1, 1, encryption=FONT)
+book("Unsafe-Path.epub", 1, 1, unsafe_path="../test.txt")
+(ROOT / "Invalid.epub").write_bytes(b"This is intentionally not a ZIP archive.\n")
+cases = [
+    {"parts": ["  青", "空\n", "  かな\t"], "normalized": "青空 かな", "count": 5},
+    {"parts": ["か", "\u3099", "  ", "👩‍👩‍👧‍👦", "　", "𠮷"], "normalized": "が 👩‍👩‍👧‍👦　𠮷", "count": 5},
+    {"parts": ["\f\r\n\t "], "normalized": "", "count": 0},
+    {"parts": ["雪", "\u00a0", "月"], "normalized": "雪 月", "count": 3},
+]
+(ROOT / "PositionText.json").write_text(json.dumps(cases, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

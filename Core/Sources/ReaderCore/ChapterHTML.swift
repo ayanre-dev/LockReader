@@ -1,0 +1,90 @@
+import Foundation
+
+struct ChapterHTML {
+    private static let containers: Set<String> = [
+        "address", "article", "aside", "blockquote", "div", "dl", "figure", "footer",
+        "header", "main", "nav", "ol", "section", "table", "tbody", "tr", "ul"
+    ]
+    private static let blocks: Set<String> = [
+        "dd", "dt", "figcaption", "h1", "h2", "h3", "h4", "h5", "h6", "li", "p", "pre", "td", "th"
+    ]
+    private static let inline: Set<String> = [
+        "b", "br", "cite", "code", "em", "i", "mark", "q", "rb", "rp", "rt", "ruby", "s",
+        "small", "span", "strong", "sub", "sup", "u"
+    ]
+    private static let discard: Set<String> = [
+        "applet", "audio", "base", "button", "embed", "form", "iframe", "input",
+        "link", "math", "meta", "noscript", "object", "script", "style", "svg", "template", "video"
+    ]
+
+    let image: (String) throws -> String?
+    private var blocks: [String] = []
+    var blockCount: Int { max(1, blocks.count) }
+    var html: String { blocks.isEmpty ? "<p data-block=\"0\"></p>" : blocks.joined() }
+
+    init(image: @escaping (String) throws -> String?) { self.image = image }
+
+    mutating func append(_ parts: [BookXML.Part]) throws {
+        var pending = ""
+        for part in parts {
+            if case .element(let node) = part, Self.containers.contains(node.name) {
+                flush(&pending)
+                try append(node.children)
+            } else if case .element(let node) = part, Self.blocks.contains(node.name) {
+                flush(&pending)
+                let markup = try node.children.map { try render($0) }.joined()
+                block(markup, tag: node.name.hasPrefix("h") ? node.name : "p")
+            } else if case .element(let node) = part, node.name == "img" {
+                flush(&pending)
+                block(try render(part), tag: "figure")
+            } else {
+                pending += try render(part)
+            }
+        }
+        flush(&pending)
+    }
+
+    private mutating func flush(_ pending: inout String) {
+        block(pending, tag: "p")
+        pending = ""
+    }
+
+    private mutating func block(_ markup: String, tag: String) {
+        guard !ReadingText.normalize(markup).isEmpty else { return }
+        blocks.append("<\(tag) data-block=\"\(blocks.count)\">\(markup)</\(tag)>")
+    }
+
+    private func render(_ part: BookXML.Part) throws -> String {
+        switch part {
+        case .text(let text): return Self.escape(text)
+        case .element(let node):
+            guard !Self.discard.contains(node.name) else { return "" }
+            if node.name == "img" {
+                guard let source = node.attributes["src"], let url = try image(source) else { return "" }
+                let alt = Self.escape(node.attributes["alt"] ?? "")
+                return "<img src=\"\(url)\" alt=\"\(alt)\">"
+            }
+            if node.name == "br" { return "<br>" }
+            let children = try node.children.map { try render($0) }.joined()
+            guard Self.inline.contains(node.name) else { return children }
+            return "<\(node.name)>\(children)</\(node.name)>"
+        }
+    }
+
+    static func baseText(_ node: BookXML.Element) -> String {
+        guard node.name != "rp", node.name != "rt", !discard.contains(node.name) else { return "" }
+        return node.children.map {
+            switch $0 {
+            case .text(let text): return text
+            case .element(let child): return baseText(child)
+            }
+        }.joined()
+    }
+
+    private static func escape(_ value: String) -> String {
+        value.replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
+            .replacingOccurrences(of: "\"", with: "&quot;")
+    }
+}

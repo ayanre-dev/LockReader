@@ -1,0 +1,69 @@
+import Foundation
+import ReaderCore
+import XCTest
+@testable import LockReader
+
+final class EPUBTests: XCTestCase {
+    static func fixture(_ name: String, extension ext: String = "epub") throws -> URL {
+        try XCTUnwrap(Bundle(for: EPUBTests.self).url(forResource: name, withExtension: ext, subdirectory: "Fixtures"))
+    }
+
+    func testImportKeepsRubyAndImagesAndRemovesActiveContent() throws {
+        let book = try EPUB.open(Self.fixture("Japanese-Small"))
+        XCTAssertEqual(book.chapters.count, 3)
+        XCTAssertEqual(book.chapters[0].id, "ch1")
+        XCTAssertTrue(book.chapters[0].html.contains("<ruby>青空<rp>"))
+        XCTAssertTrue(book.chapters[0].html.contains("<rt>あおぞら</rt>"))
+        XCTAssertTrue(book.chapters[0].html.contains("src=\"data:image/png;base64,"))
+        for forbidden in ["<script", "<style", "onclick", "example.invalid"] {
+            XCTAssertFalse(book.chapters[0].html.contains(forbidden))
+        }
+        XCTAssertEqual(try EPUB.open(Self.fixture("Japanese-Small")).id, book.id)
+        XCTAssertEqual(try EPUB.open(Self.fixture("Japanese-Large")).chapters.count, 64)
+    }
+
+    func testRejectsProtectedMalformedAndUnsafeArchives() throws {
+        for (name, expected) in [("Protected", EPUBError.protected), ("Invalid", .invalid), ("Unsafe-Path", .invalid)] {
+            XCTAssertThrowsError(try EPUB.open(Self.fixture(name))) { error in
+                XCTAssertEqual(error as? EPUBError, expected)
+            }
+        }
+        XCTAssertEqual(try EPUB.open(Self.fixture("Obfuscated-Font")).chapters.count, 1)
+    }
+
+    func testPositionNormalizationMatchesSharedGraphemeFixtures() throws {
+        struct Example: Decodable {
+            var parts: [String]
+            var normalized: String
+            var count: Int
+        }
+        let data = try Data(contentsOf: Self.fixture("PositionText", extension: "json"))
+        for example in try JSONDecoder().decode([Example].self, from: data) {
+            let normalized = ReadingText.normalize(example.parts.joined())
+            XCTAssertEqual(normalized, example.normalized)
+            XCTAssertEqual(normalized.count, example.count)
+        }
+    }
+
+    func testStoreRestoresPreviousPositionAfterDamageAndIgnoresOldWrites() async throws {
+        let book = try EPUB.open(Self.fixture("Japanese-Small"))
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = ReadingStore(directory: dir)
+        let first = ReadingPosition(bookID: book.id, chapterID: "ch1", blockIndex: 2, charOffset: 3)
+        let second = ReadingPosition(bookID: book.id, chapterID: "ch2", blockIndex: 2, charOffset: 4)
+        try await store.saveBook(book)
+        try await store.save(first, sequence: 1)
+        try await store.save(second, sequence: 3)
+        try await store.save(first, sequence: 2)
+        let reopened = ReadingStore(directory: dir)
+        let saved = await reopened.loadPosition(for: book)
+        let loadedBook = try await reopened.loadBook()
+        XCTAssertEqual(saved, second)
+        XCTAssertEqual(loadedBook?.id, book.id)
+
+        try Data("broken".utf8).write(to: dir.appendingPathComponent("position.json"))
+        let recovered = await reopened.loadPosition(for: book)
+        XCTAssertEqual(recovered, first)
+    }
+}

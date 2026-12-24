@@ -9,17 +9,27 @@ settings:
     MARKETING_VERSION: "0.1.0"
     CURRENT_PROJECT_VERSION: "1"
     SWIFT_TREAT_WARNINGS_AS_ERRORS: "YES"
+packages:
+  ReaderCore:
+    path: Core
 targets:
   LockReader:
     type: application
     platform: iOS
-    sources: [App, Shared]
+    sources:
+      - path: App
+        excludes: [ReaderWeb]
+      - path: App/ReaderWeb
+        type: folder
+        buildPhase: resources
+      - path: Shared
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: org.lockreader.spike
     dependencies:
       - target: LockReaderWidget
         embed: true
+      - package: ReaderCore
     info:
       path: Config/App-Info.plist
       properties:
@@ -45,9 +55,14 @@ targets:
   LockReaderTests:
     type: bundle.unit-test
     platform: iOS
-    sources: [Tests/Unit]
+    sources:
+      - path: Tests/Unit
+      - path: Tests/Fixtures
+        type: folder
+        buildPhase: resources
     dependencies:
       - target: LockReader
+      - package: ReaderCore
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: org.lockreader.spike.tests

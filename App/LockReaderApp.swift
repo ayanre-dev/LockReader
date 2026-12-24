@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 @main
 struct LockReaderApp: App {
@@ -10,25 +11,61 @@ struct LockReaderApp: App {
 private struct SpikeView: View {
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage(SampleText.defaultsKey) private var storedSample = SampleText.first.rawValue
+    @StateObject private var reader = ReaderController()
     @State private var activityStatus = ""
+    @State private var choosingFile = false
+    @State private var reading = false
 
     private var sample: SampleText { SampleText(rawValue: storedSample) ?? .first }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("LockReader Test").font(.title)
-            Text(sample.rawValue).accessibilityIdentifier("app-sample")
-            Button("Change app text") { Task { await SampleSync.change() } }
-                .buttonStyle(.borderedProminent)
-            Button("Start Live Activity") {
-                Task { activityStatus = await SampleSync.startActivity() }
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 16) {
+                Button("Open EPUB") { choosingFile = true }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(reader.busy)
+                if let book = reader.book {
+                    Button("Resume \(book.title)") { reading = true }
+                        .disabled(reader.busy)
+                }
+                if reader.busy { ProgressView("Opening EPUB…") }
+                Divider()
+                Text(sample.rawValue).accessibilityIdentifier("app-sample")
+                Button("Change app text") { Task { await SampleSync.change() } }
+                    .buttonStyle(.borderedProminent)
+                Button("Start Live Activity") {
+                    Task { activityStatus = await SampleSync.startActivity() }
+                }
+                if !activityStatus.isEmpty { Text(activityStatus) }
             }
-            if !activityStatus.isEmpty { Text(activityStatus) }
+            .padding()
+            .navigationTitle("LockReader")
+            .navigationDestination(isPresented: $reading) {
+                ReaderScreen(reader: reader)
+            }
         }
-        .padding()
+        .fileImporter(isPresented: $choosingFile, allowedContentTypes: [.epub]) { result in
+            switch result {
+            case .success(let url):
+                Task { if await reader.open(url) { reading = true } }
+            case .failure:
+                reader.errorMessage = "Could not open this file from Files."
+            }
+        }
+        .alert("Reader", isPresented: Binding(
+            get: { reader.errorMessage != nil },
+            set: { if !$0 { reader.errorMessage = nil } }
+        )) {
+            Button("OK") { reader.errorMessage = nil }
+        } message: {
+            Text(reader.errorMessage ?? "")
+        }
+        .task { await reader.restore() }
         .onChange(of: scenePhase, initial: true) {
             if scenePhase == .active {
                 Task { await SampleSync.refreshActivity() }
+            } else if scenePhase == .background {
+                reader.flushPosition()
             }
         }
     }

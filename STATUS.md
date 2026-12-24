@@ -4,9 +4,15 @@
 
 The iOS 17 test app and Live Activity use one persisted sample. Both buttons change that sample. The app sends updates to ActivityKit. The bundled WidgetKit extension hosts the Live Activity presentation.
 
-GitHub Actions ad-hoc signs the app and Live Activity extension for iLoader to re-sign, uploads the IPA, and runs unit and UI tests on an iPhone 16 simulator.
+GitHub Actions ad-hoc signs the app and Live Activity extension for iLoader to re-sign, uploads the IPA, and runs unit and UI tests on an iPhone 16 simulator. Follow-up M0 commit `8bd2411` serializes ActivityKit sends, reads the latest saved sample at send time, and immediately dismisses ended activities while counting only active or stale activities as running. The new queue and lifecycle tests passed in CI. [M0 follow-up CI](https://github.com/ayanre-dev/LockReader/actions/runs/51672257094)
 
-## Verification
+## M1 reader engine
+
+M1 opens one locally imported EPUB at a time, with vertical Japanese pagination by default, a horizontal layout option, chapter jumps, and text-size controls. Saved positions use book and chapter IDs, a block index, and a grapheme offset. Book markup is reduced to a safe local subset before WebKit renders it. The current reader supports reflowable UTF-8 XHTML, ruby, and local PNG, JPEG, GIF, and WebP images. It uses the EPUB spine for chapter order and headings for labels.
+
+Verification is in progress. Physical iPhone rendering and performance need owner confirmation.
+
+## M0 verification
 
 Windows checks passed for the YAML configuration, Bash workflow syntax and original handoff documents.
 
@@ -23,4 +29,5 @@ Apple documents that `staleDate` marks content stale. It does not end a Live Act
 - Xcode 16.4 on macOS 15, Apple proprietary.
 - XcodeGen 2.44.1, MIT.
 - GitHub Actions checkout 4.2.2 and upload-artifact 4.6.2, MIT, pinned by commit.
-- No third-party app libraries.
+- Foliate paginator at `78914aef4466eb960965702401634c2cb348e9b1`, MIT. The adapter removes its module export for inline loading and disables iframe scripts. [Pinned source](https://github.com/johnfactotum/foliate-js/tree/78914aef4466eb960965702401634c2cb348e9b1)
+- ZIPFoundation 0.9.21, MIT, pinned exactly in the Core package. [Release](https://github.com/weichsel/ZIPFoundation/releases/tag/0.9.21)

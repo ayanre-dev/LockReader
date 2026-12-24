@@ -1,4 +1,4 @@
-name: LockReader M0
+name: LockReader M1
 on: [push, pull_request, workflow_dispatch]
 
 permissions:
@@ -13,6 +13,8 @@ jobs:
       XCODEGEN_VERSION: "2.44.1"
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Check shared grapheme fixtures
+        run: node Tests/position-test.cjs
       - name: Generate Xcode project
         run: |
           xcodebuild -version
@@ -41,12 +43,12 @@ jobs:
           codesign --force --sign - "$app"
           codesign --verify --deep --strict "$app"
           cd "$staging"
-          zip -qry "$RUNNER_TEMP/LockReader-M0.ipa" Payload
+          zip -qry "$RUNNER_TEMP/LockReader-M1.ipa" Payload
       - name: Upload IPA
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: LockReader-M0
-          path: ${{ runner.temp }}/LockReader-M0.ipa
+          name: LockReader-M1
+          path: ${{ runner.temp }}/LockReader-M1.ipa
           if-no-files-found: error
       - name: Run simulator tests
         run: |
