@@ -31,8 +31,8 @@ final class BookXML: NSObject, XMLParserDelegate {
         }
 
         func descendants(_ name: String) -> [Element] {
-            children.flatMap {
-                guard case .element(let node) = $0 else { return [] }
+            children.flatMap { part -> [Element] in
+                guard case .element(let node) = part else { return [] }
                 return (node.name == name ? [node] : []) + node.descendants(name)
             }
         }
