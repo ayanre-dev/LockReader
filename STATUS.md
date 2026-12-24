@@ -10,7 +10,9 @@ GitHub Actions ad-hoc signs the app and Live Activity extension for iLoader to r
 
 M1 opens one locally imported EPUB at a time, with vertical Japanese pagination by default, a horizontal layout option, chapter jumps, and text-size controls. Saved positions use book and chapter IDs, a block index, and a grapheme offset. Book markup is reduced to a safe local subset before WebKit renders it. The current reader supports reflowable UTF-8 XHTML, ruby, and local PNG, JPEG, GIF, and WebP images. It uses the EPUB spine for chapter order and headings for labels.
 
-Verification is in progress. Physical iPhone rendering and performance need owner confirmation.
+GitHub Actions passed the device build and IPA upload, import and position tests, M0 regressions, and the Foliate WebKit test on an iOS 18.5 simulator. The simulator verified vertical page advance, ruby, local image loading, anchor retention after font size and writing mode changes, and a chapter jump. Foliate remains the engine. The test-only Xcode 16.4 WebKit overlay fix stays outside the device IPA. [Passing M1 CI](https://github.com/ayanre-dev/LockReader/actions/runs/51677257838) · [M1 IPA](https://github.com/ayanre-dev/LockReader/actions/runs/51677257838/artifacts/17806041009)
+
+M1 still needs an iPhone check for visual quality, page-turn speed on both original fixtures, position across a full relaunch, invalid and protected file messages, and the Live Activity on the same install.
 
 ## M0 verification
 
