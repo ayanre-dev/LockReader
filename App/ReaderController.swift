@@ -1,5 +1,6 @@
 import ReaderCore
 import SwiftUI
+import UIKit
 import WebKit
 
 @MainActor
@@ -118,6 +119,26 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
         await command("return await LockReader.page(forward)", arguments: ["forward": forward])
     }
 
+    func moveFromGesture(forward: Bool) async {
+        await command("return await LockReader.pageFromGesture(forward)", arguments: ["forward": forward])
+    }
+
+    func copySelection() async {
+        guard ready, !busy else { return }
+        do {
+            let text = try await webView.callAsyncJavaScript(
+                "return LockReader.selectedText()", arguments: [:], in: nil, contentWorld: .page
+            ) as? String
+            guard let text, !text.isEmpty else {
+                errorMessage = "Select text in the chapter first."
+                return
+            }
+            UIPasteboard.general.string = text
+        } catch {
+            errorMessage = "Could not copy the selected text."
+        }
+    }
+
     func jump(to id: String, blockIndex: Int = 0) async {
         await command("return await LockReader.jump(chapter, block)", arguments: ["chapter": id, "block": blockIndex])
     }
@@ -166,11 +187,6 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
            book.chapters.indices.contains(index) {
             guard let html = chapterHTML(book.chapters[index]) else { return (nil, "Chapter unavailable") }
             return (html, nil)
-        }
-        if message.name == "reader", let body = message.body as? [String: Any],
-           body["type"] as? String == "pageFailure" {
-            if ready { loadFailed("Could not display this page. Try again.") }
-            return (true, nil)
         }
         if message.name == "reader", let body = message.body as? [String: Any],
            body["type"] as? String == "page", let page = body["page"] as? Int,

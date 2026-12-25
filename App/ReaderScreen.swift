@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import WebKit
 
 struct ReaderScreen: View {
@@ -6,7 +7,7 @@ struct ReaderScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ReaderWebView(view: reader.webView)
+            ReaderWebView(reader: reader)
                 .overlay {
                     if !reader.ready {
                         if reader.canRetry {
@@ -51,6 +52,10 @@ struct ReaderScreen: View {
                 .disabled(!reader.ready || reader.busy)
             }
             ToolbarItem(placement: .topBarTrailing) {
+                Button("Copy") { Task { await reader.copySelection() } }
+                    .disabled(!reader.ready || reader.busy)
+            }
+            ToolbarItem(placement: .topBarTrailing) {
                 Menu("Layout") {
                     Button(reader.vertical ? "Horizontal" : "Vertical") {
                         update(vertical: !reader.vertical, size: reader.fontSize)
@@ -77,7 +82,69 @@ struct ReaderScreen: View {
 }
 
 private struct ReaderWebView: UIViewRepresentable {
-    let view: WKWebView
-    func makeUIView(context: Context) -> WKWebView { view }
+    let reader: ReaderController
+
+    func makeCoordinator() -> PageGestures { PageGestures(reader: reader) }
+
+    func makeUIView(context: Context) -> WKWebView {
+        context.coordinator.install(on: reader.webView)
+        return reader.webView
+    }
+
     func updateUIView(_ uiView: WKWebView, context: Context) {}
+
+    static func dismantleUIView(_ uiView: WKWebView, coordinator: PageGestures) {
+        coordinator.remove(from: uiView)
+    }
+
+    @MainActor
+    final class PageGestures: NSObject, UIGestureRecognizerDelegate {
+        private let reader: ReaderController
+        private var gestures: [UIGestureRecognizer] = []
+
+        init(reader: ReaderController) { self.reader = reader }
+
+        func install(on view: WKWebView) {
+            let hold = UILongPressGestureRecognizer()
+            hold.minimumPressDuration = 0.35
+            let tap = UITapGestureRecognizer(target: self, action: #selector(onTap(_:)))
+            let left = UISwipeGestureRecognizer(target: self, action: #selector(onSwipe(_:)))
+            left.direction = .left
+            let right = UISwipeGestureRecognizer(target: self, action: #selector(onSwipe(_:)))
+            right.direction = .right
+            for turn in [tap, left, right] as [UIGestureRecognizer] {
+                turn.require(toFail: hold)
+            }
+            gestures = [hold, tap, left, right]
+            for gesture in gestures {
+                gesture.delegate = self
+                gesture.cancelsTouchesInView = false
+                gesture.delaysTouchesEnded = false
+                view.addGestureRecognizer(gesture)
+            }
+        }
+
+        func remove(from view: WKWebView) {
+            for gesture in gestures { view.removeGestureRecognizer(gesture) }
+            gestures.removeAll()
+        }
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+        ) -> Bool { true }
+
+        @objc private func onTap(_ gesture: UITapGestureRecognizer) {
+            guard let view = gesture.view, view.bounds.width > 0 else { return }
+            let x = gesture.location(in: view).x / view.bounds.width
+            guard x < 0.33 || x > 0.67 else { return }
+            let forward = reader.vertical ? x < 0.33 : x > 0.67
+            Task { await reader.moveFromGesture(forward: forward) }
+        }
+
+        @objc private func onSwipe(_ gesture: UISwipeGestureRecognizer) {
+            let forward = reader.vertical ? gesture.direction == .right : gesture.direction == .left
+            Task { await reader.moveFromGesture(forward: forward) }
+        }
+    }
 }

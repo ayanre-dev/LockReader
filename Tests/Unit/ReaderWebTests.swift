@@ -212,7 +212,7 @@ final class ReaderWebTests: XCTestCase {
         try await waitFor { reader.ready }
 
         let initialPage = try XCTUnwrap(reader.pageNumber)
-        let copied = try await reader.webView.callAsyncJavaScript(
+        let selection = try await reader.webView.callAsyncJavaScript(
             """
             const doc = document.querySelector("foliate-paginator").getContents()[0].doc;
             const ruby = doc.querySelector("ruby");
@@ -222,49 +222,28 @@ final class ReaderWebTests: XCTestCase {
             selection.removeAllRanges();
             selection.addRange(range);
             selection.extend(ruby.nextSibling, ruby.nextSibling.length);
-            const clipboard = new doc.defaultView.DataTransfer();
-            const event = new doc.defaultView.ClipboardEvent("copy", {
-                bubbles: true, cancelable: true, clipboardData: clipboard
-            });
-            ruby.dispatchEvent(event);
-            return [clipboard.getData("text/plain"), event.defaultPrevented,
+            return [selection.toString(), LockReader.selectedText(),
+                    doc.defaultView.getComputedStyle(ruby.querySelector("rt"), "::before").content,
                     doc.defaultView.frameElement.sandbox.contains("allow-scripts")];
             """, arguments: [:], in: nil, contentWorld: .page
         )
-        let result = try XCTUnwrap(copied as? [Any])
-        XCTAssertEqual(result[0] as? String, "青空を見上げた。")
-        XCTAssertEqual(result[1] as? Bool, true)
-        XCTAssertEqual(result[2] as? Bool, false)
+        let values = try XCTUnwrap(selection as? [Any])
+        XCTAssertEqual(values.count, 4)
+        XCTAssertEqual(values.first as? String, "青空を見上げた。")
+        XCTAssertEqual(values.dropFirst().first as? String, "青空を見上げた。")
+        XCTAssertTrue((values.dropFirst(2).first as? String)?.contains("あおぞら") == true)
+        XCTAssertEqual(values.last as? Bool, false)
 
-        let retained = try await swipe(reader, clearSelection: false)
-        XCTAssertTrue(retained)
-        try await Task.sleep(for: .milliseconds(250))
+        await reader.moveFromGesture(forward: true)
         XCTAssertEqual(reader.pageNumber, initialPage)
 
-        let cleared = try await swipe(reader, clearSelection: true)
-        XCTAssertFalse(cleared)
-        try await waitFor { reader.pageNumber == initialPage + 1 }
-    }
-
-    @MainActor
-    private func swipe(_ reader: ReaderController, clearSelection: Bool) async throws -> Bool {
-        let result = try await reader.webView.callAsyncJavaScript(
+        _ = try await reader.webView.callAsyncJavaScript(
             """
-            const doc = document.querySelector("foliate-paginator").getContents()[0].doc;
-            if (clearSelection) doc.getSelection().removeAllRanges();
-            function touch(type, x) {
-                const event = new doc.defaultView.Event(type, { bubbles: true, cancelable: true });
-                const point = { identifier: 1, clientX: x, clientY: 200 };
-                Object.defineProperties(event, { touches: { value: type === "touchstart" ? [point] : [] },
-                                                 changedTouches: { value: [point] } });
-                doc.body.dispatchEvent(event);
-            }
-            touch("touchstart", 130);
-            touch("touchend", 210);
-            return !doc.getSelection().isCollapsed;
-            """, arguments: ["clearSelection": clearSelection], in: nil, contentWorld: .page
+            document.querySelector("foliate-paginator").getContents()[0].doc.getSelection().removeAllRanges();
+            """, arguments: [:], in: nil, contentWorld: .page
         )
-        return try XCTUnwrap(result as? Bool)
+        await reader.moveFromGesture(forward: true)
+        try await waitFor { reader.pageNumber == initialPage + 1 }
     }
 
     @MainActor
@@ -276,7 +255,7 @@ final class ReaderWebTests: XCTestCase {
         window.rootViewController = host
         host.view.addSubview(reader.webView)
         reader.webView.frame = window.bounds
-        window.makeKeyAndVisible()
+        window.isHidden = false
         return window
     }
 

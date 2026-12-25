@@ -22,6 +22,14 @@ Horizontal swipes and left/right reading-area taps share the page buttons' turni
 The sanitizer rebuilds direct raster images inside SVG wrappers. Reader failures release the load state so Retry chapter or Resume can reopen the saved position. The original review fixture tests the image allowlist, the saved glyph's viewport geometry after a delay and after restoring a new reader from disk, and retry after a rejected chapter and a simulated web-process termination callback. The four deferred review items are listed under M2 in PLAN.md.
 
 Follow-up CI passed, including SVG raster extraction, delayed glyph visibility after reflow and reopening from disk, retry after rejected chapter loads, and simulated web-process termination. The device IPA was downloaded and checked. M1 remains open for the owner's phone checks of touch gestures, chapter targets in their EPUB, visual position after a full relaunch, and large-book speed. [Follow-up CI](https://github.com/ayanre-dev/LockReader/actions/runs/51682631644) · [IPA artifact](https://github.com/ayanre-dev/LockReader/actions/runs/51682631644/artifacts/17807693538)
+### M1 font sizing and Copy
+
+Before the change, iOS 18.5 WebKit rendered all three sampled vertical paragraphs at 40 px when the reader requested 30 px, and at 38 px when it requested 28 px. Both computed size and glyph measurements showed the extra scaling. The chapter iframe now disables automatic text inflation so the requested size drives reflow around the existing saved anchor. [Baseline simulator run](https://github.com/ayanre-dev/LockReader/actions/runs/51774185914)
+
+WebKit receives long presses directly for native selection handles. The reader toolbar Copy reads the current selection from the trusted reader page and writes plain text. Ruby annotations render from CSS-generated text, which keeps them out of native plain-text selections. UIKit recognizes horizontal swipes and side taps, with a long-press guard and a selection check before it turns a page. The chapter iframe still disallows scripts and uses the same sanitizer and policy.
+
+The first two builds of font sizing and Copy failed because the Copy and swipe test did not see events from the sandboxed chapter. The font sweep passed in the manual run. CI for the UIKit and toolbar Copy fix is pending. [Earlier simulator log](https://github.com/ayanre-dev/LockReader/actions/runs/51776189282) Physical iPhone font rendering, native selection handles, and the system clipboard are still phone checks.
+
 ## M0 verification
 
 Windows checks passed for the YAML configuration, Bash workflow syntax and original handoff documents.
