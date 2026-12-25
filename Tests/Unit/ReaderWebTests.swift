@@ -297,7 +297,8 @@ final class ReaderWebTests: XCTestCase {
         XCTAssertEqual(styles["direction"] as? String, "horizontal-tb")
         XCTAssertEqual(try XCTUnwrap(styles["lineHeight"] as? Double), 52.8, accuracy: 0.2)
         XCTAssertEqual(styles["background"] as? String, "rgb(23, 23, 23)")
-        XCTAssertEqual(styles["emphasis"] as? String, "filled dot")
+        // WebKit omits the default filled keyword from this computed value.
+        XCTAssertEqual(styles["emphasis"] as? String, "dot")
         XCTAssertEqual(styles["orientation"] as? String, "sideways")
         XCTAssertEqual(styles["image"] as? Bool, true)
     }
