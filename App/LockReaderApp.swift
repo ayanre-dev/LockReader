@@ -20,25 +20,26 @@ private struct SpikeView: View {
 
     var body: some View {
         NavigationStack {
-            VStack(alignment: .leading, spacing: 16) {
-                Button("Open EPUB") { choosingFile = true }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(reader.busy)
-                if let book = reader.book {
-                    Button("Resume \(book.title)") { reading = true }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    Button("Open EPUB") { choosingFile = true }
+                        .buttonStyle(.borderedProminent)
                         .disabled(reader.busy)
+                    LibraryShelf(reader: reader) { id in
+                        Task { if await reader.select(id) { reading = true } }
+                    }
+                    if reader.busy { ProgressView("Opening EPUB…") }
+                    Divider()
+                    Text(sample.rawValue).accessibilityIdentifier("app-sample")
+                    Button("Change app text") { Task { await SampleSync.change() } }
+                        .buttonStyle(.borderedProminent)
+                    Button("Start Live Activity") {
+                        Task { activityStatus = await SampleSync.startActivity() }
+                    }
+                    if !activityStatus.isEmpty { Text(activityStatus) }
                 }
-                if reader.busy { ProgressView("Opening EPUB…") }
-                Divider()
-                Text(sample.rawValue).accessibilityIdentifier("app-sample")
-                Button("Change app text") { Task { await SampleSync.change() } }
-                    .buttonStyle(.borderedProminent)
-                Button("Start Live Activity") {
-                    Task { activityStatus = await SampleSync.startActivity() }
-                }
-                if !activityStatus.isEmpty { Text(activityStatus) }
+                .padding()
             }
-            .padding()
             .navigationTitle("LockReader")
             .navigationDestination(isPresented: $reading) {
                 ReaderScreen(reader: reader)

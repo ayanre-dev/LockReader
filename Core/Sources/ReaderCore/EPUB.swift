@@ -26,13 +26,17 @@ public enum EPUB {
     private static let imageLimit = 8 * 1024 * 1024
 
     public static func open(_ url: URL) throws -> ReaderBook {
+        try importBook(url).book
+    }
+
+    public static func importBook(_ url: URL) throws -> (book: ReaderBook, original: Data) {
         guard url.isFileURL else { throw EPUBError.invalid }
         do {
             let handle = try FileHandle(forReadingFrom: url)
             defer { try? handle.close() }
             let data = try handle.read(upToCount: archiveLimit + 1) ?? Data()
             guard data.count <= archiveLimit else { throw EPUBError.tooLarge }
-            return try read(data)
+            return (try read(data), data)
         } catch let error as EPUBError {
             throw error
         } catch {
@@ -131,6 +135,7 @@ public enum EPUB {
             $0.attributes["property"] == "rendition:layout" && ReadingText.normalize($0.text) == "pre-paginated"
         }
         if fixed { throw EPUBError.unsupportedLayout }
+        var styleCache: [String: String] = [:]
         for item in spine.direct("itemref") where item.attributes["linear"] != "no" {
             guard let id = item.attributes["idref"], let resource = resources[id],
                   resource.media == "application/xhtml+xml" else { throw EPUBError.invalid }
@@ -142,10 +147,35 @@ public enum EPUB {
             let chapter = try xml(resource.path)
             guard let body = chapter.direct("body").first else { throw EPUBError.invalid }
 
+            var sheets: [String] = []
+            var styleBytes = 0
+            if let head = chapter.direct("head").first {
+                for part in head.children {
+                    guard case .element(let node) = part else { continue }
+                    var sheet: String?
+                    if node.name == "style" { sheet = node.text }
+                    if node.name == "link", node.attributes["rel"]?.lowercased() == "stylesheet",
+                       let href = node.attributes["href"], let path = resolve(href, relativeTo: resource.path),
+                       mediaTypes[path] == "text/css" {
+                        if let cached = styleCache[path] {
+                            sheet = cached
+                        } else if let data = try? extract(path, limit: 256 * 1024),
+                                  let parsed = String(data: data, encoding: .utf8) {
+                            if styleCache.count < 8 { styleCache[path] = parsed }
+                            sheet = parsed
+                        }
+                    }
+                    if let sheet, sheet.utf8.count <= 512 * 1024 - styleBytes {
+                        sheets.append(sheet)
+                        styleBytes += sheet.utf8.count
+                    }
+                }
+            }
+
             var imageBytes = 0
             var images: [String: String] = [:]
             let safeTypes = ["image/png", "image/jpeg", "image/gif", "image/webp"]
-            var sanitizer = ChapterHTML(image: { reference in
+            var sanitizer = ChapterHTML(stylesheets: sheets, image: { reference in
                 guard let path = resolve(reference, relativeTo: resource.path),
                       let media = mediaTypes[path], safeTypes.contains(media), entries[path] != nil else {
                     return nil
@@ -219,9 +249,17 @@ public enum EPUB {
             contents = chapterLinks(links, relativeTo: path)
         }
 
+        let coverID = package.descendants("meta").first { $0.attributes["name"] == "cover" }?.attributes["content"]
+        let coverResource = resources.values.filter { $0.properties.contains("cover-image") }
+            .sorted { $0.path < $1.path }.first ?? coverID.flatMap { resources[$0] }
+        var cover: String?
+        if let coverResource, ["image/png", "image/jpeg", "image/gif", "image/webp"].contains(coverResource.media),
+           let data = try? extract(coverResource.path, limit: imageLimit) {
+            cover = "data:\(coverResource.media);base64,\(data.base64EncodedString())"
+        }
         return ReaderBook(id: SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined(),
                           title: title.flatMap { $0.isEmpty ? nil : $0 } ?? "EPUB", chapters: chapters,
-                          contents: contents.isEmpty ? nil : contents)
+                          contents: contents.isEmpty ? nil : contents, cover: cover)
     }
 
     private static func validPath(_ path: String) -> Bool {

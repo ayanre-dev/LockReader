@@ -62,6 +62,31 @@ final class EPUBTests: XCTestCase {
         }
     }
 
+    func testLegacyMigrationAndIndependentBookPositions() async throws {
+        let small = try EPUB.open(Self.fixture("Japanese-Small"))
+        let large = try EPUB.open(Self.fixture("Japanese-Large"))
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let first = ReadingPosition(bookID: small.id, chapterID: "ch1", blockIndex: 2, charOffset: 1)
+        let second = ReadingPosition(bookID: large.id, chapterID: "ch1", blockIndex: 4, charOffset: 2)
+        struct Legacy: Encodable { let version = 1; let position: ReadingPosition }
+        try JSONEncoder().encode(small).write(to: dir.appendingPathComponent("book.json"))
+        try JSONEncoder().encode(Legacy(position: first)).write(to: dir.appendingPathComponent("position.json"))
+        let store = ReadingStore(directory: dir)
+        try await store.migrate()
+        try await store.migrate()
+        try await store.saveBook(large)
+        try await store.save(second, sequence: 2)
+        let reopened = ReadingStore(directory: dir)
+        let a = await reopened.loadPosition(for: small)
+        let b = await reopened.loadPosition(for: large)
+        XCTAssertEqual(a, first)
+        XCTAssertEqual(b, second)
+        let backup = try Data(contentsOf: dir.appendingPathComponent("M1-backup/book.json"))
+        XCTAssertEqual(try JSONDecoder().decode(ReaderBook.self, from: backup).id, small.id)
+    }
+
     func testStoreRestoresPreviousPositionAfterDamageAndIgnoresOldWrites() async throws {
         let book = try EPUB.open(Self.fixture("Japanese-Small"))
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -79,7 +104,7 @@ final class EPUBTests: XCTestCase {
         XCTAssertEqual(saved, second)
         XCTAssertEqual(loadedBook?.id, book.id)
 
-        try Data("broken".utf8).write(to: dir.appendingPathComponent("position.json"))
+        try Data("broken".utf8).write(to: dir.appendingPathComponent("Books/\(book.id)/position.json"))
         let recovered = await reopened.loadPosition(for: book)
         XCTAssertEqual(recovered, first)
     }

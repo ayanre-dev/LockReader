@@ -1,0 +1,305 @@
+import CryptoKit
+import Foundation
+
+public enum LibraryError: LocalizedError {
+    case damaged, storage, duplicate
+    public var errorDescription: String? {
+        switch self {
+        case .damaged: "This book or its saved data is damaged. Try reopening it or import the original EPUB again."
+        case .storage: "Could not update the library. Check available storage and try again."
+        case .duplicate: "This EPUB is already in your library."
+        }
+    }
+}
+
+public struct ReaderSettings: Codable, Equatable, Sendable {
+    public var vertical = true
+    public var fontSize = 20
+    public var spacing = 1.8
+    public var font = "Mincho"
+    public var dark = false
+    public init() {}
+}
+
+public struct LibraryEntry: Identifiable, Sendable {
+    public let id: String
+    public let title: String
+    public let coverURL: URL?
+    public let needsOriginal: Bool
+    public let isReadable: Bool
+}
+
+public struct SearchHit: Identifiable, Sendable {
+    public var id: ReadingPosition { position }
+    public let position: ReadingPosition
+    public let excerpt: String
+}
+
+public actor ReadingStore {
+    public static let shared = ReadingStore(
+        directory: URL.applicationSupportDirectory.appendingPathComponent("LockReader")
+    )
+
+    private struct Record<Value: Codable>: Codable {
+        var version = 1
+        let value: Value
+    }
+    private struct PositionRecord: Codable {
+        var version = 1
+        let position: ReadingPosition
+    }
+    private struct Manifest: Codable {
+        let book: ReaderBook
+        let generation: UUID
+        let original: Bool
+        let cover: String?
+    }
+    private let directory: URL
+    private var lastSequence: [String: UInt64] = [:]
+    private let fs = FileManager.default
+
+    public init(directory: URL) { self.directory = directory }
+
+    private var books: URL { directory.appendingPathComponent("Books") }
+
+    private func folder(_ id: String) throws -> URL {
+        guard id.utf8.count == 64, id.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) })
+        else { throw LibraryError.damaged }
+        return books.appendingPathComponent(id)
+    }
+
+    private func read<T: Codable>(_ type: T.Type, at url: URL) throws -> T {
+        let record = try JSONDecoder().decode(Record<T>.self, from: Data(contentsOf: url))
+        guard record.version == 1 else { throw LibraryError.damaged }
+        return record.value
+    }
+
+    private func write<T: Codable>(_ value: T, at url: URL) throws {
+        try fs.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try JSONEncoder().encode(Record(value: value)).write(to: url, options: .atomic)
+    }
+
+    private func backup(_ url: URL) -> URL { url.appendingPathExtension("previous") }
+
+    private func readWithBackup<T: Codable>(_ type: T.Type, at url: URL) throws -> T? {
+        guard fs.fileExists(atPath: url.path) || fs.fileExists(atPath: backup(url).path) else { return nil }
+        if let good = try? read(type, at: url) { return good }
+        if let good = try? read(type, at: backup(url)) { return good }
+        throw LibraryError.damaged
+    }
+
+    private func update<T: Codable>(_ value: T, at url: URL) throws {
+        if let previous = try readWithBackup(T.self, at: url) { try write(previous, at: backup(url)) }
+        try write(value, at: url)
+    }
+
+    private func manifest(_ id: String) throws -> Manifest {
+        let url = try folder(id).appendingPathComponent("manifest.json")
+        guard let record = try readWithBackup(Manifest.self, at: url), record.book.id == id,
+              !record.book.chapters.isEmpty else { throw LibraryError.damaged }
+        return record
+    }
+
+    public func migrate() throws {
+        let legacy = directory.appendingPathComponent("book.json")
+        guard fs.fileExists(atPath: legacy.path) else { return }
+        let book = try JSONDecoder().decode(ReaderBook.self, from: Data(contentsOf: legacy))
+        let target = try folder(book.id)
+        if !fs.fileExists(atPath: target.appendingPathComponent("manifest.json").path) {
+            try saveBook(book)
+        }
+        let stored = try manifest(book.id)
+        guard stored.book.chapters.map(\.id) == book.chapters.map(\.id) else { throw LibraryError.damaged }
+        for index in book.chapters.indices {
+            _ = try chapter(at: index, in: book.id)
+        }
+        let positionURL = target.appendingPathComponent("position.json")
+        let oldPositions = ["position.json", "position.previous.json"]
+        var valid: [PositionRecord] = []
+        for name in oldPositions {
+            let source = directory.appendingPathComponent(name)
+            if let value = positionRecord(source, book: book) { valid.append(value) }
+        }
+        if fs.fileExists(atPath: directory.appendingPathComponent("position.json").path), valid.isEmpty {
+            throw LibraryError.damaged
+        }
+        if let first = valid.first, loadPosition(for: book) == nil {
+            if let previous = valid.dropFirst().first {
+                try JSONEncoder().encode(previous).write(to: target.appendingPathComponent("position.previous.json"), options: .atomic)
+            }
+            try JSONEncoder().encode(first).write(to: positionURL, options: .atomic)
+            guard positionRecord(positionURL, book: book)?.position == first.position else { throw LibraryError.damaged }
+        }
+        let archive = directory.appendingPathComponent("M1-backup")
+        try fs.createDirectory(at: archive, withIntermediateDirectories: true)
+        for name in oldPositions + ["book.json"] {
+            let source = directory.appendingPathComponent(name)
+            let destination = archive.appendingPathComponent(name)
+            if fs.fileExists(atPath: source.path), !fs.fileExists(atPath: destination.path) {
+                try fs.moveItem(at: source, to: destination)
+            }
+        }
+    }
+
+    public func library() throws -> [LibraryEntry] {
+        try fs.createDirectory(at: books, withIntermediateDirectories: true)
+        return try fs.contentsOfDirectory(at: books, includingPropertiesForKeys: nil)
+            .filter { !$0.lastPathComponent.hasPrefix(".") }.map { url in
+                let id = url.lastPathComponent
+                guard let value = try? manifest(id) else {
+                    return LibraryEntry(id: id, title: "Unreadable book", coverURL: nil, needsOriginal: false, isReadable: false)
+                }
+                let cover = value.cover.map { url.appendingPathComponent(value.generation.uuidString).appendingPathComponent($0) }
+                return LibraryEntry(id: id, title: value.book.title, coverURL: cover, needsOriginal: !value.original, isReadable: true)
+            }.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+    }
+
+    public func loadBook() throws -> ReaderBook? {
+        guard let id = try library().first?.id else { return nil }
+        return try book(id)
+    }
+
+    public func book(_ id: String) throws -> ReaderBook { try manifest(id).book }
+
+    public func saveBook(_ book: ReaderBook, original: Data? = nil) throws {
+        let base = try folder(book.id)
+        let pointer = base.appendingPathComponent("manifest.json")
+        let old = try? manifest(book.id)
+        if original != nil, old?.original == true { throw LibraryError.duplicate }
+        if let original {
+            guard SHA256.hash(data: original).map({ String(format: "%02x", $0) }).joined() == book.id
+            else { throw LibraryError.damaged }
+        }
+        guard !book.chapters.isEmpty, book.chapters.allSatisfy({ $0.blockCount > 0 }) else {
+            throw LibraryError.damaged
+        }
+        let generation = UUID()
+        let root = base.appendingPathComponent(generation.uuidString)
+        try fs.createDirectory(at: root, withIntermediateDirectories: true)
+        do {
+            if let original { try original.write(to: root.appendingPathComponent("original.epub"), options: .atomic) }
+            var cover: String?
+            for (i, chapter) in book.chapters.enumerated() {
+                let value = try ChapterFiles.split(chapter.html, at: root)
+                try write(value, at: root.appendingPathComponent("chapter-\(i).json"))
+                if cover == nil { cover = value.images.first?.file }
+            }
+            if let image = book.cover {
+                let value = try ChapterFiles.split("<img src=\"\(image)\">", at: root)
+                cover = value.images.first?.file ?? cover
+            }
+            let metadata = ReaderBook(id: book.id, title: book.title, chapters: book.chapters.map {
+                .init(id: $0.id, title: $0.title, html: "", blockCount: $0.blockCount)
+            }, contents: book.contents, cover: nil)
+            let record = Manifest(book: metadata, generation: generation, original: original != nil, cover: cover)
+            let candidate = root.appendingPathComponent("verified.json")
+            try write(record, at: candidate)
+            let verified = try read(Manifest.self, at: candidate)
+            guard verified.book.id == book.id else { throw LibraryError.damaged }
+            for index in book.chapters.indices {
+                _ = try read(ChapterFiles.self, at: root.appendingPathComponent("chapter-\(index).json"))
+            }
+            if let old { try write(old, at: backup(pointer)) }
+            try write(verified, at: pointer)
+        } catch {
+            // Unpublished generations are never read from the library index.
+            throw (error as? LibraryError) ?? LibraryError.storage
+        }
+    }
+
+    public func chapter(at index: Int, in id: String) throws -> ReaderBook.Chapter {
+        let value = try manifest(id)
+        guard value.book.chapters.indices.contains(index) else { throw LibraryError.damaged }
+        let chapter = value.book.chapters[index]
+        let root = try folder(id).appendingPathComponent(value.generation.uuidString)
+        let content = try read(ChapterFiles.self, at: root.appendingPathComponent("chapter-\(index).json"))
+        return .init(id: chapter.id, title: chapter.title, html: try content.render(at: root), blockCount: chapter.blockCount)
+    }
+
+    public func search(_ query: String, in id: String) throws -> [SearchHit] {
+        let term = ReadingText.normalize(query)
+        guard !term.isEmpty else { return [] }
+        let value = try manifest(id)
+        let root = try folder(id).appendingPathComponent(value.generation.uuidString)
+        var hits: [SearchHit] = []
+        for (i, chapter) in value.book.chapters.enumerated() {
+            try Task.checkCancellation()
+            let content = try read(ChapterFiles.self, at: root.appendingPathComponent("chapter-\(i).json"))
+            hits += try content.search(term, book: id, chapter: chapter.id, limit: 100 - hits.count)
+            if hits.count >= 100 { break }
+        }
+        return hits
+    }
+
+    public func delete(_ id: String) throws {
+        let url = try folder(id)
+        try fs.removeItem(at: url)
+        lastSequence[id] = nil
+    }
+
+    public func settings() throws -> ReaderSettings {
+        try readWithBackup(ReaderSettings.self, at: directory.appendingPathComponent("settings.json")) ?? ReaderSettings()
+    }
+
+    public func saveSettings(_ settings: ReaderSettings) throws {
+        try update(settings, at: directory.appendingPathComponent("settings.json"))
+    }
+
+    public func bookmarks(_ id: String) throws -> [ReadingPosition] {
+        try readWithBackup([ReadingPosition].self, at: folder(id).appendingPathComponent("bookmarks.json")) ?? []
+    }
+
+    public func toggleBookmark(_ position: ReadingPosition) throws -> [ReadingPosition] {
+        _ = try manifest(position.bookID)
+        var items = try bookmarks(position.bookID)
+        if let index = items.firstIndex(of: position) { items.remove(at: index) }
+        else { items.append(position) }
+        try update(items, at: folder(position.bookID).appendingPathComponent("bookmarks.json"))
+        return items
+    }
+
+    public func loadPosition(for book: ReaderBook) -> ReadingPosition? {
+        guard let base = try? folder(book.id) else { return nil }
+        for name in ["position.json", "position.previous.json"] {
+            if let record = positionRecord(base.appendingPathComponent(name), book: book) { return record.position }
+        }
+        return nil
+    }
+
+    public func checkedPosition(for book: ReaderBook) throws -> ReadingPosition? {
+        if let position = loadPosition(for: book) { return position }
+        let base = try folder(book.id)
+        guard !["position.json", "position.previous.json"].contains(where: {
+            fs.fileExists(atPath: base.appendingPathComponent($0).path)
+        }) else { throw LibraryError.damaged }
+        return nil
+    }
+
+    public func save(_ position: ReadingPosition, sequence: UInt64) throws {
+        guard sequence > (lastSequence[position.bookID] ?? 0) else { return }
+        let book = try manifest(position.bookID).book
+        let base = try folder(book.id)
+        let primary = base.appendingPathComponent("position.json")
+        _ = try checkedPosition(for: book)
+        if let previous = positionRecord(primary, book: book) {
+            if previous.position == position {
+                lastSequence[book.id] = sequence
+                return
+            }
+            try JSONEncoder().encode(previous).write(to: base.appendingPathComponent("position.previous.json"), options: .atomic)
+        }
+        try JSONEncoder().encode(PositionRecord(position: position)).write(to: primary, options: .atomic)
+        lastSequence[book.id] = sequence
+    }
+
+    private func positionRecord(_ url: URL, book: ReaderBook) -> PositionRecord? {
+        guard let bytes = try? Data(contentsOf: url),
+              let record = try? JSONDecoder().decode(PositionRecord.self, from: bytes),
+              record.version == 1, record.position.bookID == book.id,
+              let chapter = book.chapters.first(where: { $0.id == record.position.chapterID }),
+              (0..<chapter.blockCount).contains(record.position.blockIndex), record.position.charOffset >= 0
+        else { return nil }
+        return record
+    }
+}
+

@@ -17,6 +17,7 @@ struct ChapterHTML {
         "link", "math", "meta", "noscript", "object", "script", "style", "svg", "template", "video"
     ]
 
+    private let publisher: PublisherStyle
     let image: (String) throws -> String?
     private var blocks: [String] = []
     private(set) var anchors: [String: Int] = [:]
@@ -36,7 +37,10 @@ struct ChapterHTML {
     var blockCount: Int { max(1, blocks.count) }
     var html: String { blocks.isEmpty ? "<p data-block=\"0\"></p>" : blocks.joined() }
 
-    init(image: @escaping (String) throws -> String?) { self.image = image }
+    init(stylesheets: [String] = [], image: @escaping (String) throws -> String?) {
+        self.image = image
+        publisher = PublisherStyle(stylesheets)
+    }
 
     mutating func append(_ parts: [BookXML.Part]) throws {
         var pending = ""
@@ -49,7 +53,7 @@ struct ChapterHTML {
                 flush(&pending)
                 index(node, descendants: true)
                 let markup = try node.children.map { try render($0) }.joined()
-                block(markup, tag: node.name.hasPrefix("h") ? node.name : "p")
+                block(markup, tag: node.name.hasPrefix("h") ? node.name : "p", style: publisher.attribute(for: node))
             } else if case .element(let node) = part, ["img", "svg"].contains(node.name) {
                 flush(&pending)
                 index(node, descendants: false)
@@ -67,9 +71,9 @@ struct ChapterHTML {
         pending = ""
     }
 
-    private mutating func block(_ markup: String, tag: String) {
+    private mutating func block(_ markup: String, tag: String, style: String = "") {
         guard !ReadingText.normalize(markup).isEmpty else { return }
-        blocks.append("<\(tag) data-block=\"\(blocks.count)\">\(markup)</\(tag)>")
+        blocks.append("<\(tag) data-block=\"\(blocks.count)\"\(style)>\(markup)</\(tag)>")
     }
 
     private func render(_ part: BookXML.Part) throws -> String {
@@ -85,18 +89,18 @@ struct ChapterHTML {
             }
             guard !Self.discard.contains(node.name) else { return "" }
             if node.name == "img" {
-                return try raster(node.attributes["src"], alt: node.attributes["alt"] ?? "")
+                return try raster(node.attributes["src"], alt: node.attributes["alt"] ?? "", style: publisher.attribute(for: node))
             }
             if node.name == "br" { return "<br>" }
             let children = try node.children.map { try render($0) }.joined()
             guard Self.inline.contains(node.name) else { return children }
-            return "<\(node.name)>\(children)</\(node.name)>"
+            return "<\(node.name)\(publisher.attribute(for: node))>\(children)</\(node.name)>"
         }
     }
 
-    private func raster(_ source: String?, alt: String) throws -> String {
+    private func raster(_ source: String?, alt: String, style: String = "") throws -> String {
         guard let source, let url = try image(source) else { return "" }
-        return "<img src=\"\(url)\" alt=\"\(Self.escape(alt))\">"
+        return "<img src=\"\(url)\" alt=\"\(Self.escape(alt))\"\(style)>"
     }
 
     static func baseText(_ node: BookXML.Element) -> String {

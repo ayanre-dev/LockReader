@@ -115,3 +115,44 @@ cases = [
     {"parts": ["雪", "\u00a0", "月"], "normalized": "雪 月", "count": 3},
 ]
 (ROOT / "PositionText.json").write_text(json.dumps(cases, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+def m2_book():
+    import io
+    import random
+
+    name = "M2-Illustrated.epub"
+    book(name, 64, 96)
+    base = io.BytesIO((ROOT / name).read_bytes())
+    def picture(seed):
+        rng = random.Random(seed)
+        width, height = 600, 600
+        pixels = b"".join(b"\0" + rng.randbytes(width * 3) for _ in range(height))
+        def chunk(name, data):
+            return struct.pack(">I", len(data)) + name + data + struct.pack(">I", zlib.crc32(name + data))
+        return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">2I5B", width, height, 8, 2, 0, 0, 0))
+                + chunk(b"IDAT", zlib.compress(pixels)) + chunk(b"IEND", b""))
+    with zipfile.ZipFile(base) as source, zipfile.ZipFile(ROOT / name, "w") as output:
+        for entry in source.infolist():
+            data = source.read(entry)
+            if entry.filename == "OPS/book.opf":
+                data = data.replace(b"</manifest>",
+                    b'<item id="css" href="style.css" media-type="text/css"/>'
+                    b'<item id="cover" href="cover.png" media-type="image/png" properties="cover-image"/>'
+                    b'<item id="last" href="last.png" media-type="image/png"/></manifest>')
+            elif entry.filename == "OPS/chapter1.xhtml":
+                data = data.replace(b"</head>", b'<link rel="stylesheet" href="style.css"/></head>')
+                data = data.replace(b"</body>", (
+                    '<p><span class="marked">強調</span> <span style="text-orientation: sideways">2026</span>'
+                    ' <span class="combined">12</span> <img class="gaiji" src="picture.png" alt="字"/> 探索語</p>'
+                    '<p><span style="text-emphasis: url(https://example.invalid/)">安全</span></p></body>'
+                ).encode("utf-8"))
+            elif entry.filename == "OPS/chapter64.xhtml":
+                data = data.replace(b'picture.png', b'last.png')
+            write(output, entry.filename, data, entry.compress_type != zipfile.ZIP_STORED)
+        write(output, "OPS/style.css", '.marked { text-emphasis: filled dot; background: url(https://example.invalid/x); }'
+              'span.combined { text-combine-upright: all; }')
+        write(output, "OPS/cover.png", picture(1))
+        write(output, "OPS/last.png", picture(2))
+
+
+m2_book()

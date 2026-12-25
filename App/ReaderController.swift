@@ -12,16 +12,20 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
     @Published private(set) var chapterID: String?
     @Published private(set) var pageNumber: Int?
     @Published private(set) var pageCount: Int?
-    @Published private(set) var vertical = true
-    @Published private(set) var fontSize = 20
+    @Published private(set) var settings = ReaderSettings()
+    @Published private(set) var library: [LibraryEntry] = []
+    @Published private(set) var bookmarks: [ReadingPosition] = []
+    var vertical: Bool { settings.vertical }
+    var fontSize: Int { settings.fontSize }
     @Published var errorMessage: String?
 
     let webView: WKWebView
     private let store: ReadingStore
     private let resources: Bundle
     private let messages: ReaderMessageHandler
-    private var position: ReadingPosition?
-    private var sequence: UInt64 = 0
+    @Published private var position: ReadingPosition?
+    var isBookmarked: Bool { position.map { bookmarks.contains($0) } ?? false }
+    private var revision = UUID()
     private var loadingNavigation: WKNavigation?
     private let chapterHTML: (ReaderBook.Chapter) -> String?
     private var restored = false
@@ -31,8 +35,7 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
         chapterHTML: @escaping (ReaderBook.Chapter) -> String? = { $0.html }
     ) {
         self.chapterHTML = chapterHTML
-        let dataDirectory = directory ?? URL.applicationSupportDirectory.appendingPathComponent("LockReader")
-        store = ReadingStore(directory: dataDirectory)
+        store = directory.map { ReadingStore(directory: $0) } ?? .shared
         self.resources = resources
         let messages = ReaderMessageHandler()
         self.messages = messages
@@ -55,14 +58,19 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
     }
 
     func restore() async {
-        guard !restored else { return }
-        restored = true
+        guard !restored, !busy else { return }
+        busy = true
+        defer { busy = false }
         do {
-            if let book = try await store.loadBook() {
-                install(book, position: await store.loadPosition(for: book))
-            }
+            try await store.migrate()
+            settings = try await store.settings()
+            library = try await store.library()
+            restored = true
+            if let first = library.first(where: { $0.isReadable }) { try await load(first.id) }
         } catch {
-            errorMessage = "The saved EPUB could not be reopened. Import it again."
+            show(error)
+            do { library = try await store.library() }
+            catch { show(error) }
         }
     }
 
@@ -71,24 +79,84 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
         busy = true
         defer { busy = false }
         do {
-            let next = try await Task.detached(priority: .userInitiated) {
+            let imported = try await Task.detached(priority: .userInitiated) {
                 let scoped = url.startAccessingSecurityScopedResource()
                 defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                return try EPUB.open(url)
+                return try EPUB.importBook(url)
             }.value
-            try await store.saveBook(next)
-            let saved = await store.loadPosition(for: next)
-            install(next, position: saved)
+            await saveCurrentPosition()
+            do { try await store.saveBook(imported.book, original: imported.original) }
+            catch LibraryError.duplicate {
+                // Open the existing entry and preserve its annotations.
+            }
+            library = try await store.library()
+            try await load(imported.book.id)
             return true
-        } catch let error as EPUBError {
-            errorMessage = error.errorDescription
-        } catch {
-            errorMessage = "Could not save this EPUB on the device."
-        }
+        } catch { show(error) }
         return false
     }
 
+    func select(_ id: String) async -> Bool {
+        guard !busy else { return false }
+        busy = true
+        defer { busy = false }
+        do {
+            await saveCurrentPosition()
+            try await load(id)
+            return true
+        } catch { show(error) }
+        return false
+    }
+
+    private func load(_ id: String) async throws {
+        let next = try await store.book(id)
+        let saved = try await store.checkedPosition(for: next)
+        let marks = try await store.bookmarks(id)
+        bookmarks = marks
+        install(next, position: saved)
+    }
+
+    func delete(_ id: String) async {
+        guard !busy else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            if book?.id == id { await saveCurrentPosition() }
+            try await store.delete(id)
+            if book?.id == id {
+                revision = UUID()
+                book = nil
+                position = nil
+                bookmarks = []
+                loadingNavigation = nil
+                ready = false
+            }
+            library = try await store.library()
+        } catch { show(error) }
+    }
+
+    func search(_ query: String) async throws -> [SearchHit] {
+        guard let id = book?.id else { return [] }
+        let request = revision
+        let hits = try await store.search(query, in: id)
+        try Task.checkCancellation()
+        guard revision == request else { throw CancellationError() }
+        return hits
+    }
+
+    func toggleBookmark() async {
+        guard ready, !busy, let position else { return }
+        busy = true
+        defer { busy = false }
+        do { bookmarks = try await store.toggleBookmark(position) }
+        catch { show(error) }
+    }
+
+    private func show(_ error: Error) {
+        errorMessage = (error as? LocalizedError)?.errorDescription ?? LibraryError.storage.errorDescription
+    }
     private func install(_ book: ReaderBook, position: ReadingPosition?) {
+        revision = UUID()
         ready = false
         loadingNavigation = nil
         canRetry = false
@@ -101,6 +169,7 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
 
     func prepareWebView() {
         guard book != nil, loadingNavigation == nil, !ready else { return }
+        revision = UUID()
         canRetry = false
         errorMessage = nil
         do {
@@ -139,21 +208,39 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
         }
     }
 
-    func jump(to id: String, blockIndex: Int = 0) async {
-        await command("return await LockReader.jump(chapter, block)", arguments: ["chapter": id, "block": blockIndex])
+    func jump(to id: String, blockIndex: Int = 0, charOffset: Int = 0) async {
+        await command("return await LockReader.jump(chapter, block, offset)",
+                      arguments: ["chapter": id, "block": blockIndex, "offset": charOffset])
     }
 
     func layout(vertical: Bool, fontSize: Int) async {
-        let success = await command(
-            "return await LockReader.layout(vertical, fontSize)",
-            arguments: ["vertical": vertical, "fontSize": fontSize]
-        )
-        if success {
-            self.vertical = vertical
-            self.fontSize = fontSize
+        var next = settings
+        next.vertical = vertical
+        next.fontSize = fontSize
+        await layout(next)
+    }
+
+    func layout(_ next: ReaderSettings) async {
+        guard ready, !busy else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            _ = try await webView.callAsyncJavaScript(
+                "return await LockReader.layout(options)",
+                arguments: ["options": styleOptions(next)], in: nil, contentWorld: .page
+            )
+            settings = next
+            try await store.saveSettings(next)
+        } catch {
+            show(error)
+            if settings != next { loadFailed("Could not update the layout. Try again.") }
         }
     }
 
+    private func styleOptions(_ value: ReaderSettings) -> [String: Any] {
+        ["vertical": value.vertical, "fontSize": value.fontSize, "spacing": value.spacing,
+         "font": value.font, "dark": value.dark]
+    }
     @discardableResult
     private func command(_ source: String, arguments: [String: Any]) async -> Bool {
         guard ready, !busy else { return false }
@@ -170,32 +257,45 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
 
     func flushPosition() {
         guard let position else { return }
-        sequence += 1
-        let order = sequence
-        Task {
-            do {
-                try await store.save(position, sequence: order)
-            } catch {
-                errorMessage = "Could not save the reading position."
-            }
+        let order = DispatchTime.now().uptimeNanoseconds
+        Task { await save(position, order: order) }
+    }
+
+    private func saveCurrentPosition() async {
+        guard let position else { return }
+        await save(position, order: DispatchTime.now().uptimeNanoseconds)
+    }
+
+    private func save(_ position: ReadingPosition, order: UInt64) async {
+        do { try await store.save(position, sequence: order) }
+        catch {
+            if book?.id == position.bookID { show(error) }
         }
     }
 
-    fileprivate func receive(_ message: WKScriptMessage) -> (Any?, String?) {
-        guard let book, message.frameInfo.isMainFrame else { return (nil, "Invalid reader request") }
-        if message.name == "chapter", let index = message.body as? Int,
-           book.chapters.indices.contains(index) {
-            guard let html = chapterHTML(book.chapters[index]) else { return (nil, "Chapter unavailable") }
+    fileprivate func receiveChapter(_ message: WKScriptMessage) async -> (Any?, String?) {
+        guard let book, message.frameInfo.isMainFrame, let body = message.body as? [String: Any],
+              body["readerID"] as? String == revision.uuidString, let index = body["index"] as? Int,
+              book.chapters.indices.contains(index) else { return (nil, "Invalid chapter request") }
+        let request = revision
+        do {
+            let chapter = try await store.chapter(at: index, in: book.id)
+            guard revision == request, let html = chapterHTML(chapter) else { return (nil, "Chapter unavailable") }
             return (html, nil)
-        }
-        if message.name == "reader", let body = message.body as? [String: Any],
+        } catch { return (nil, "Chapter unavailable") }
+    }
+
+    fileprivate func receive(_ message: WKScriptMessage) -> (Any?, String?) {
+        guard let book, message.frameInfo.isMainFrame, let body = message.body as? [String: Any],
+              body["readerID"] as? String == revision.uuidString else { return (nil, "Invalid reader request") }
+        if message.name == "reader",
            body["type"] as? String == "page", let page = body["page"] as? Int,
            let total = body["total"] as? Int, page > 0, total >= page {
             pageNumber = page
             pageCount = total
             return (true, nil)
         }
-        if message.name == "reader", let body = message.body as? [String: Any],
+        if message.name == "reader",
            body["type"] as? String == "position",
            let raw = body["position"] as? [String: Any],
            raw["bookID"] as? String == book.id,
@@ -213,10 +313,10 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard let book, let navigation, navigation === loadingNavigation, !ready else { return }
-        let options: [String: Any] = [
-            "bookID": book.id, "chapters": book.chapters.map(\.id),
-            "vertical": vertical, "fontSize": fontSize
-        ]
+        var options = styleOptions(settings)
+        options["bookID"] = book.id
+        options["readerID"] = revision.uuidString
+        options["chapters"] = book.chapters.map(\.id)
         let saved: Any
         if let position {
             saved = ["bookID": position.bookID, "chapterID": position.chapterID,
@@ -323,6 +423,13 @@ private final class ReaderMessageHandler: NSObject, WKScriptMessageHandlerWithRe
         _ userContentController: WKUserContentController, didReceive message: WKScriptMessage,
         replyHandler: @escaping (Any?, String?) -> Void
     ) {
+        if message.name == "chapter" {
+            Task {
+                let response = await owner?.receiveChapter(message) ?? (nil, "Reader unavailable")
+                replyHandler(response.0, response.1)
+            }
+            return
+        }
         let response = owner?.receive(message) ?? (nil, "Reader unavailable")
         replyHandler(response.0, response.1)
     }

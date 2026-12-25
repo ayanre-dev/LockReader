@@ -26,16 +26,25 @@
         const size = Number(configuration.fontSize);
         if (!Number.isFinite(size) || size < 14 || size > 36) throw new Error("Invalid font size");
         const vertical = configuration.vertical;
+        const spacing = Number(configuration.spacing ?? 1.8);
+        if (![1.4, 1.8, 2.2].includes(spacing)) throw new Error("Invalid spacing");
+        const font = { Mincho: "serif", Gothic: "sans-serif", Rounded: "'Hiragino Maru Gothic ProN', sans-serif" }[configuration.font] ?? "serif";
+        const foreground = configuration.dark ? "#ededed" : "#171717";
+        const background = configuration.dark ? "#171717" : "#fff";
         // The app supplies the chosen size; mobile WebKit must not inflate it per block.
         return `html {
             writing-mode: ${vertical ? "vertical-rl" : "horizontal-tb"};
             -webkit-text-size-adjust: none;
             text-size-adjust: none;
         }
-        body { margin: 0; color: #171717; background: #fff; font: ${size}px/1.8 serif; }
+        body { margin: 0; color: ${foreground}; background: ${background}; font: ${size}px/${spacing} ${font}; }
         p { margin: 0 0 .85em 0; }
         figure { margin: 0; break-inside: avoid; }
         ruby { ruby-position: over; }
+        .lr-emphasis { -webkit-text-emphasis: filled dot; text-emphasis: filled dot; }
+        .lr-combine { text-combine-upright: all; }
+        .lr-sideways { text-orientation: sideways; }
+        img.lr-character { width: 1em; height: 1em; vertical-align: baseline; }
         body { -webkit-user-select: text; }
         rt { -webkit-user-select: none; }
         rt::before { content: attr(data-reading); }
@@ -51,12 +60,12 @@
         const total = paginator.pages - 2; // Foliate includes two boundary pages.
         if (total > 0) {
             const page = Math.max(1, Math.min(total, paginator.page));
-            messages.reader.postMessage({ type: "page", page, total });
+            messages.reader.postMessage({ type: "page", page, total, readerID: configuration.readerID });
         }
     }
 
     function acknowledge() {
-        messages.reader.postMessage({ type: "position", position: current });
+        messages.reader.postMessage({ type: "position", position: current, readerID: configuration.readerID });
         reportPage();
     }
 
@@ -66,7 +75,7 @@
             async load() {
                 let html;
                 try {
-                    html = await messages.chapter.postMessage(index);
+                    html = await messages.chapter.postMessage({ index, readerID: configuration.readerID });
                 } catch (error) {
                     chapterFailure = error;
                     throw error;
@@ -152,6 +161,8 @@
             paginator.remove();
         }
         const style = settings();
+        document.documentElement.style.background = configuration.dark ? "#171717" : "#fff";
+        document.body.style.background = document.documentElement.style.background;
         paginator = document.createElement("foliate-paginator");
         paginator.setAttribute("flow", "paginated");
         paginator.setAttribute("max-column-count", "1");
@@ -171,7 +182,7 @@
             configuration = options;
             await build(saved ?? position(options.chapters[0]));
         }),
-        jump: (chapterID, blockIndex) => serial(() => goTo(position(chapterID, { blockIndex }))),
+        jump: (chapterID, blockIndex, charOffset = 0) => serial(() => goTo(position(chapterID, { blockIndex, charOffset }))),
         page: forward => serial(() => forward ? paginator.next() : paginator.prev()),
         pageFromGesture: forward => serial(() => {
             const selection = paginator.getContents()[0]?.doc.getSelection();
@@ -179,9 +190,8 @@
             return forward ? paginator.next() : paginator.prev();
         }),
         selectedText,
-        layout: (vertical, fontSize) => serial(async () => {
-            configuration.vertical = vertical;
-            configuration.fontSize = fontSize;
+        layout: options => serial(async () => {
+            configuration = { ...configuration, ...options };
             await build(current);
         }),
         visibleCharacter(location) {

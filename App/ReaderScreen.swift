@@ -1,9 +1,11 @@
+import ReaderCore
 import SwiftUI
 import UIKit
 import WebKit
 
 struct ReaderScreen: View {
     @ObservedObject var reader: ReaderController
+    @State private var sheet: ReaderNavigationSheet.Mode?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -64,12 +66,47 @@ struct ReaderScreen: View {
                         .disabled(reader.fontSize >= 36)
                     Button("Smaller text") { update(vertical: reader.vertical, size: reader.fontSize - 2) }
                         .disabled(reader.fontSize <= 14)
+                    Menu("Font") {
+                        ForEach(["Mincho", "Gothic", "Rounded"], id: \.self) { font in
+                            Button(font) { change { $0.font = font } }
+                        }
+                    }
+                    Menu("Line spacing") {
+                        Button("Compact") { change { $0.spacing = 1.4 } }
+                        Button("Standard") { change { $0.spacing = 1.8 } }
+                        Button("Wide") { change { $0.spacing = 2.2 } }
+                    }
+                    Button(reader.settings.dark ? "Light theme" : "Dark theme") { change { $0.dark.toggle() } }
                 }
                 .disabled(!reader.ready || reader.busy)
             }
         }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            HStack {
+                Button("Search") { sheet = .search }
+                Spacer()
+                Button(reader.isBookmarked ? "Remove bookmark" : "Bookmark") {
+                    Task { await reader.toggleBookmark() }
+                }
+                Spacer()
+                Button("Bookmarks") { sheet = .bookmarks }
+            }
+            .font(.footnote)
+            .buttonStyle(.bordered)
+            .padding(.horizontal)
+            .padding(.bottom, 4)
+            .background(.bar)
+            .disabled(!reader.ready || reader.busy)
+        }
+        .sheet(item: $sheet) { ReaderNavigationSheet(reader: reader, mode: $0) }
         .task { reader.prepareWebView() }
         .onDisappear { reader.flushPosition() }
+    }
+
+    private func change(_ edit: (inout ReaderSettings) -> Void) {
+        var value = reader.settings
+        edit(&value)
+        Task { await reader.layout(value) }
     }
 
     private func page(_ title: String, forward: Bool) -> some View {
