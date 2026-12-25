@@ -55,7 +55,9 @@ An earlier simulator run reported WebKit's computed emphasis value as `dot` and 
 
 The app remembers the last book opened and resumes it on launch. The Live Activity gets its book title and ID from the same saved selection and still displays the sample. When the selected book is deleted or unreadable, the activity clears its title and the library remains available. On older installs with multiple books and no saved selection, choose a book once to establish it.
 
-The store removes unreferenced book generations after an import and on library scans. It reads the current and backup manifests independently before removing anything. If either reference is unreadable, that book's generations are retained.
+The store removes unreferenced book generations after an import and on library scans. It reads the current and backup manifests independently before removing anything. It retains generations if a reference is unreadable or if a missing primary manifest leaves a previously verified generation without a clear owner.
+
+GitHub Actions passed the device build, IPA upload, 24 unit tests and one simulator UI test on commit `0790394`. The new tests cover restoring the last-read selection, the Live Activity following it, deleting or damaging the selected book, cleaning up failed imports, and keeping current and backup generations. The existing Copy-and-swipe simulator test timed out in the first run and passed in the final run. The downloaded IPA passed archive and bundle ID checks. [Green CI](https://github.com/ayanre-dev/LockReader/actions/runs/51834316866) · [IPA](https://github.com/ayanre-dev/LockReader/actions/runs/51834316866/artifacts/17867569081)
 
 Phone checks for this follow-up are pending. Open two books in turn, force-close and reopen LockReader, and compare the resumed book with the Live Activity title. Delete that book and confirm the library and sample remain available. The earlier M1 phone checks still apply.
 
