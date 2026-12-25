@@ -117,6 +117,7 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
 
     private func load(_ id: String) async throws {
         install(try await store.openSession(id))
+        await SampleSync.refreshActivity(store: store)
     }
 
     private func install(_ session: ReadingSession) {
@@ -142,9 +143,11 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
                 ready = false
             }
             library = try await store.library()
+            await SampleSync.refreshActivity(store: store)
         } catch {
             show(error)
             if let entries = try? await store.library() { library = entries }
+            await SampleSync.refreshActivity(store: store)
         }
     }
 

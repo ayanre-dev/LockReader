@@ -65,9 +65,6 @@ private struct SpikeView: View {
             if await reader.restore() { reading = true }
             await SampleSync.refreshActivity()
         }
-        .onChange(of: reader.book?.id) {
-            Task { await SampleSync.refreshActivity() }
-        }
         .onChange(of: scenePhase, initial: true) {
             if scenePhase == .active {
                 Task { await SampleSync.refreshActivity() }

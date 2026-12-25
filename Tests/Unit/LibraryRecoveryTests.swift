@@ -91,6 +91,15 @@ final class LibraryRecoveryTests: XCTestCase {
         XCTAssertTrue(fs.fileExists(atPath: orphan.path))
         let recovered = try await reopened.chapter(at: 0, in: book.id)
         XCTAssertFalse(recovered.html.isEmpty)
+
+        try fs.removeItem(at: folder.appendingPathComponent("manifest.json"))
+        _ = try await reopened.library()
+        XCTAssertTrue(fs.fileExists(atPath: second.path))
+        XCTAssertTrue(fs.fileExists(atPath: third.path))
+        try fs.removeItem(at: folder.appendingPathComponent("manifest.json.previous"))
+        _ = try await reopened.library()
+        XCTAssertTrue(fs.fileExists(atPath: second.path))
+        XCTAssertTrue(fs.fileExists(atPath: third.path))
     }
 
     func testFailedImportRemovesItsUnpublishedGeneration() async throws {

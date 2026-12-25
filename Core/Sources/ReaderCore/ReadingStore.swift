@@ -193,6 +193,17 @@ public actor ReadingStore {
                   at: base, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey]
               ) else { return }
         let pointers = ["manifest.json", "manifest.json.previous"]
+        let seen = Set(children.map { $0.lastPathComponent.lowercased() })
+        if !seen.contains(pointers[0]) {
+            // A backup or a previously verified generation indicates a possibly lost primary pointer.
+            // Only prune an unpublished book folder when no such evidence remains.
+            guard !seen.contains(pointers[1]),
+                  !seen.contains("position.json"), !seen.contains("position.previous.json"),
+                  !seen.contains("bookmarks.json"), !seen.contains("bookmarks.json.previous"),
+                  !children.contains(where: {
+                      fs.fileExists(atPath: $0.appendingPathComponent("verified.json").path)
+                  }) else { return }
+        }
         var retained: Set<UUID> = []
         for reference in children where pointers.contains(reference.lastPathComponent.lowercased()) {
             // A pointer that cannot be read may still refer to a generation.
