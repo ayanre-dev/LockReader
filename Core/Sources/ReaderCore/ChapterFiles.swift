@@ -50,17 +50,36 @@ struct ChapterFiles: Codable {
         return result
     }
 
-    func search(_ term: String, book: String, chapter: String, limit: Int) throws -> [SearchHit] {
+    private func blockMatches() throws -> [NSTextCheckingResult] {
         let pattern = try NSRegularExpression(pattern: #"<(p|h[1-6]|figure) data-block="([0-9]+)"[^>]*>([\s\S]*?)</\1>"#)
-        let matches = pattern.matches(in: html, range: NSRange(html.startIndex..., in: html))
+        return pattern.matches(in: html, range: NSRange(html.startIndex..., in: html))
+    }
+
+    private func blockText(_ match: NSTextCheckingResult) throws -> (index: Int, text: String) {
+        guard let index = Range(match.range(at: 2), in: html), let block = Int(html[index]),
+              let content = Range(match.range(at: 3), in: html) else { throw LibraryError.damaged }
+        // Images and line-break tags have no text nodes in position.js. Ruby annotations are excluded.
+        let xml = String(html[content]).replacingOccurrences(of: #"<(?:img\b[^>]*|br)>"#,
+                                                              with: "", options: .regularExpression)
+        let node = try BookXML.parse(Data("<p>\(xml)</p>".utf8))
+        return (block, ReadingText.normalize(ChapterHTML.baseText(node)))
+    }
+
+    func textBlocks(expectedCount: Int) throws -> [String] {
+        let matches = try blockMatches()
+        guard matches.count == expectedCount else { throw LibraryError.damaged }
+        return try matches.enumerated().map { expected, match in
+            let value = try blockText(match)
+            guard value.index == expected else { throw LibraryError.damaged }
+            return value.text
+        }
+    }
+
+    func search(_ term: String, book: String, chapter: String, limit: Int) throws -> [SearchHit] {
+        let matches = try blockMatches()
         var results: [SearchHit] = []
         for match in matches where results.count < limit {
-            guard let index = Range(match.range(at: 2), in: html), let block = Int(html[index]),
-                  let content = Range(match.range(at: 3), in: html) else { continue }
-            let xml = String(html[content]).replacingOccurrences(of: #"<(?:img\b[^>]*|br)>"#,
-                                                                  with: "", options: .regularExpression)
-            let node = try BookXML.parse(Data("<p>\(xml)</p>".utf8))
-            let normalized = ReadingText.normalize(ChapterHTML.baseText(node))
+            let (block, normalized) = try blockText(match)
             var start = normalized.startIndex
             while results.count < limit,
                   let found = normalized.range(of: term, options: [.caseInsensitive], range: start..<normalized.endIndex) {

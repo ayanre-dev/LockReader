@@ -18,6 +18,7 @@ public struct ReaderSettings: Codable, Equatable, Sendable {
     public var spacing = 1.8
     public var font = "Mincho"
     public var dark = false
+    public var lockSessionMinutes: Int?
     public init() {}
 }
 
@@ -55,14 +56,20 @@ public actor ReadingStore {
         let id: String?
     }
     private struct PositionRecord: Codable {
-        var version = 1
+        var version = 2
         let position: ReadingPosition
+        var history: LockReadingHistory?
     }
     private struct Manifest: Codable {
         let book: ReaderBook
         let generation: UUID
         let original: Bool
         let cover: String?
+    }
+    private struct LockWindow {
+        let chapter: Int
+        let first: ReadingPosition?
+        let page: LockChapterText.Page
     }
     private let directory: URL
     private var lastSequence: [String: UInt64] = [:]
@@ -277,6 +284,12 @@ public actor ReadingStore {
         return ReadingSession(book: book, position: position, bookmarks: bookmarks, owner: owner)
     }
 
+    public func refreshReaderSession(bookID: String, owner: UUID) throws -> ReadingSession? {
+        guard owners[bookID] != owner,
+              try readWithBackup(LastRead.self, at: selection)?.id == bookID else { return nil }
+        return try openSession(bookID)
+    }
+
     public func saveBook(_ book: ReaderBook, original: Data? = nil) throws {
         let base = try folder(book.id)
         let pointer = base.appendingPathComponent("manifest.json")
@@ -394,9 +407,13 @@ public actor ReadingStore {
     }
 
     public func loadPosition(for book: ReaderBook) -> ReadingPosition? {
+        progress(for: book)?.position
+    }
+
+    private func progress(for book: ReaderBook) -> PositionRecord? {
         guard let base = try? folder(book.id) else { return nil }
         for name in ["position.json", "position.previous.json"] {
-            if let record = positionRecord(base.appendingPathComponent(name), book: book) { return record.position }
+            if let record = positionRecord(base.appendingPathComponent(name), book: book) { return record }
         }
         return nil
     }
@@ -410,31 +427,180 @@ public actor ReadingStore {
         return nil
     }
 
-    public func save(_ position: ReadingPosition, sequence: UInt64, owner: UUID? = nil) throws {
-        if let owner, owners[position.bookID] != owner { return }
-        guard sequence > (lastSequence[position.bookID] ?? 0) else { return }
+    @discardableResult
+    public func save(_ position: ReadingPosition, sequence: UInt64, owner: UUID? = nil) throws -> Bool {
+        if let owner, owners[position.bookID] != owner { return false }
+        guard sequence > (lastSequence[position.bookID] ?? 0) else { return false }
         let book = try manifest(position.bookID).book
+        let current = try checkedPosition(for: book)
+        if current == position {
+            lastSequence[book.id] = sequence
+            return false
+        }
+        try writeProgress(PositionRecord(position: position), book: book)
+        lastSequence[book.id] = sequence
+        return true
+    }
+
+    private func writeProgress(_ record: PositionRecord, book: ReaderBook) throws {
+        guard valid(record.position, in: book) else { throw LibraryError.damaged }
         let base = try folder(book.id)
         let primary = base.appendingPathComponent("position.json")
-        _ = try checkedPosition(for: book)
         if let previous = positionRecord(primary, book: book) {
-            if previous.position == position {
-                lastSequence[book.id] = sequence
-                return
-            }
             try JSONEncoder().encode(previous).write(to: base.appendingPathComponent("position.previous.json"), options: .atomic)
         }
-        try JSONEncoder().encode(PositionRecord(position: position)).write(to: primary, options: .atomic)
-        lastSequence[book.id] = sequence
+        try JSONEncoder().encode(record).write(to: primary, options: .atomic)
     }
 
     private func positionRecord(_ url: URL, book: ReaderBook) -> PositionRecord? {
         guard let bytes = try? Data(contentsOf: url),
               let record = try? JSONDecoder().decode(PositionRecord.self, from: bytes),
-              record.version == 1, record.position.bookID == book.id,
-              let chapter = book.chapters.first(where: { $0.id == record.position.chapterID }),
-              (0..<chapter.blockCount).contains(record.position.blockIndex), record.position.charOffset >= 0
+              [1, 2].contains(record.version), valid(record.position, in: book)
         else { return nil }
         return record
+    }
+
+    private func valid(_ position: ReadingPosition, in book: ReaderBook) -> Bool {
+        guard position.bookID == book.id,
+              let chapter = book.chapters.first(where: { $0.id == position.chapterID }) else { return false }
+        return (0..<chapter.blockCount).contains(position.blockIndex) && position.charOffset >= 0
+    }
+}
+
+extension ReadingStore {
+    public func lockPage(bookID: String? = nil) throws -> LockReadingPage {
+        let manifest = try lockBook(expected: bookID)
+        let saved = try checkedPosition(for: manifest.book)
+        let history = progress(for: manifest.book)?.history ?? LockReadingHistory()
+        let window = try currentWindow(in: manifest, saved: saved, limit: history.future.last)
+        return try lockPage(window, in: manifest, history: history)
+    }
+
+    /// The entire position change runs under one actor turn, including the disk commit.
+    public func moveOnLockScreen(
+        _ direction: LockReadingDirection, bookID: String, deadline: Date
+    ) throws -> LockReadingPage {
+        guard Date() < deadline else { throw LockReadingError.expired }
+        let manifest = try lockBook(expected: bookID)
+        let book = manifest.book
+        let saved = try checkedPosition(for: book)
+        var history = progress(for: book)?.history ?? LockReadingHistory()
+        let current = try currentWindow(in: manifest, saved: saved, limit: history.future.last)
+        let destination: LockWindow
+        switch direction {
+        case .next:
+            if let forward = history.future.popLast() {
+                destination = try anchoredWindow(forward, in: manifest, limit: history.future.last)
+            } else {
+                let next = current.page.next
+                guard let found = try window(
+                    in: manifest, from: current.chapter + (next == nil ? 1 : 0), cursor: next
+                ) else { throw LockReadingError.end }
+                destination = found
+            }
+            history.past.append(current.page.start)
+        case .previous:
+            let earlier = try history.past.popLast() ?? previousStart(
+                in: manifest, from: current.chapter, before: current.page.start
+            )
+            guard let earlier else { throw LockReadingError.beginning }
+            history.future.append(current.page.start)
+            destination = try anchoredWindow(earlier, in: manifest, limit: current.page.start)
+        }
+        let page = try lockPage(destination, in: manifest, history: history)
+        guard Date() < deadline else { throw LockReadingError.expired }
+        try writeProgress(PositionRecord(position: page.position, history: history), book: book)
+        owners[book.id] = nil
+        return page
+    }
+
+    private func lockBook(expected: String?) throws -> Manifest {
+        try migrate()
+        if let selectionRecord = try readWithBackup(LastRead.self, at: selection) {
+            guard let id = selectionRecord.id else { throw LockReadingError.noBook }
+            if let expected, expected != id { throw LockReadingError.bookChanged }
+            guard fs.fileExists(atPath: try folder(id).path) else { throw LockReadingError.noBook }
+            return try manifest(id)
+        }
+        let readable = try library().filter(\.isReadable)
+        guard readable.count == 1, let only = readable.first else { throw LockReadingError.noBook }
+        if let expected, expected != only.id { throw LockReadingError.bookChanged }
+        try update(LastRead(id: only.id), at: selection)
+        return try manifest(only.id)
+    }
+
+    private func lockChapter(_ index: Int, in manifest: Manifest) throws -> LockChapterText {
+        guard manifest.book.chapters.indices.contains(index) else { throw LibraryError.damaged }
+        let chapter = manifest.book.chapters[index]
+        let root = try folder(manifest.book.id).appendingPathComponent(manifest.generation.uuidString)
+        do {
+            let data = try read(ChapterFiles.self, at: root.appendingPathComponent("chapter-\(index).json"))
+            let blocks = try data.textBlocks(expectedCount: chapter.blockCount)
+            return LockChapterText(bookID: manifest.book.id, chapterID: chapter.id, blocks: blocks)
+        } catch {
+            damagedGenerations.insert(manifest.generation)
+            throw LibraryError.damaged
+        }
+    }
+
+    private func currentWindow(
+        in manifest: Manifest, saved: ReadingPosition?, limit: ReadingPosition?
+    ) throws -> LockWindow {
+        let index = saved.flatMap { location in manifest.book.chapters.firstIndex { $0.id == location.chapterID } } ?? 0
+        if let found = try window(in: manifest, from: index, cursor: saved, limit: limit) { return found }
+        // The in-app reader can save the end of the last block or an image-only trailing chapter.
+        if let saved, let earlier = try previousStart(in: manifest, from: index, before: saved) {
+            return try anchoredWindow(earlier, in: manifest, limit: nil)
+        }
+        throw LockReadingError.noText
+    }
+
+    private func anchoredWindow(
+        _ start: ReadingPosition, in manifest: Manifest, limit: ReadingPosition?
+    ) throws -> LockWindow {
+        guard start.bookID == manifest.book.id,
+              let index = manifest.book.chapters.firstIndex(where: { $0.id == start.chapterID }) else {
+            throw LibraryError.damaged
+        }
+        let chapter = try lockChapter(index, in: manifest)
+        guard let page = try chapter.page(at: start, before: limit?.chapterID == start.chapterID ? limit : nil),
+              page.start == start else { throw LibraryError.damaged }
+        return LockWindow(chapter: index, first: chapter.first, page: page)
+    }
+
+    private func window(
+        in manifest: Manifest, from index: Int, cursor: ReadingPosition?, limit: ReadingPosition? = nil
+    ) throws -> LockWindow? {
+        for ordinal in manifest.book.chapters.indices.dropFirst(index) {
+            let chapter = try lockChapter(ordinal, in: manifest)
+            let start = ordinal == index ? cursor ?? chapter.first : chapter.first
+            if let start, let page = try chapter.page(
+                at: start, before: limit?.chapterID == chapter.chapterID ? limit : nil
+            ) {
+                return LockWindow(chapter: ordinal, first: chapter.first, page: page)
+            }
+        }
+        return nil
+    }
+
+    private func previousStart(
+        in manifest: Manifest, from index: Int, before cursor: ReadingPosition
+    ) throws -> ReadingPosition? {
+        for ordinal in stride(from: index, through: 0, by: -1) {
+            let chapter = try lockChapter(ordinal, in: manifest)
+            if let start = try chapter.previous(before: ordinal == index ? cursor : nil) { return start }
+        }
+        return nil
+    }
+
+    private func lockPage(
+        _ window: LockWindow, in manifest: Manifest, history: LockReadingHistory
+    ) throws -> LockReadingPage {
+        LockReadingPage(
+            position: window.page.start, title: manifest.book.title, font: try settings().font,
+            lines: window.page.lines,
+            hasPrevious: !history.past.isEmpty || window.chapter > 0 || window.first != window.page.start,
+            hasNext: !history.future.isEmpty || window.page.next != nil || window.chapter < manifest.book.chapters.count - 1
+        )
     }
 }
