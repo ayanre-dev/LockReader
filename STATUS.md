@@ -51,6 +51,14 @@ An earlier simulator run reported WebKit's computed emphasis value as `dot` and 
 5. Open a large illustrated EPUB and check import and page-turn speed. Try an invalid and a protected EPUB, then reopen a valid one. Cancel deletion once, then confirm deletion of a test book and check the other book remains. Retry any chapter that fails to open.
 6. Start the Live Activity and use both buttons to verify the app and Lock Screen stay in sync.
 
+### M2 last-read and storage follow-up
+
+The app remembers the last book opened and resumes it on launch. The Live Activity gets its book title and ID from the same saved selection and still displays the sample. When the selected book is deleted or unreadable, the activity clears its title and the library remains available. On older installs with multiple books and no saved selection, choose a book once to establish it.
+
+The store removes unreferenced book generations after an import and on library scans. It reads the current and backup manifests independently before removing anything. If either reference is unreadable, that book's generations are retained.
+
+Phone checks for this follow-up are pending. Open two books in turn, force-close and reopen LockReader, and compare the resumed book with the Live Activity title. Delete that book and confirm the library and sample remain available. The earlier M1 phone checks still apply.
+
 ## M0 verification
 
 Windows checks passed for the YAML configuration, Bash workflow syntax and original handoff documents.

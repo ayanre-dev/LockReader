@@ -26,6 +26,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: org.lockreader.spike
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) LOCKREADER_APP"
     dependencies:
       - target: LockReaderWidget
         embed: true

@@ -51,6 +51,9 @@ public actor ReadingStore {
         var version = 1
         let value: Value
     }
+    private struct LastRead: Codable {
+        let id: String?
+    }
     private struct PositionRecord: Codable {
         var version = 1
         let position: ReadingPosition
@@ -70,6 +73,7 @@ public actor ReadingStore {
     public init(directory: URL) { self.directory = directory }
 
     private var books: URL { directory.appendingPathComponent("Books") }
+    private var selection: URL { directory.appendingPathComponent("last-read.json") }
 
     private func folder(_ id: String) throws -> URL {
         guard id.utf8.count == 64, id.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) })
@@ -169,7 +173,9 @@ public actor ReadingStore {
             do { try fs.removeItem(at: folder) }
             catch { continue }
         }
-        return folders.filter { !$0.lastPathComponent.hasPrefix(".") }.map { url in
+        let bookFolders = folders.filter { !$0.lastPathComponent.hasPrefix(".") }
+        for folder in bookFolders { cleanGenerations(in: folder) }
+        return bookFolders.filter { fs.fileExists(atPath: $0.path) }.map { url in
                 let id = url.lastPathComponent
                 guard let value = try? manifest(id) else {
                     return LibraryEntry(id: id, title: "Unreadable book", coverURL: nil, needsOriginal: false, isReadable: false)
@@ -177,6 +183,68 @@ public actor ReadingStore {
                 let cover = value.cover.map { url.appendingPathComponent(value.generation.uuidString).appendingPathComponent($0) }
                 return LibraryEntry(id: id, title: value.book.title, coverURL: cover, needsOriginal: !value.original, isReadable: true)
             }.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+    }
+
+    private func cleanGenerations(in base: URL) {
+        guard (try? folder(base.lastPathComponent).path) == base.path,
+              let properties = try? base.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]),
+              properties.isDirectory == true, properties.isSymbolicLink == false,
+              let children = try? fs.contentsOfDirectory(
+                  at: base, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey]
+              ) else { return }
+        let pointers = ["manifest.json", "manifest.json.previous"]
+        var retained: Set<UUID> = []
+        for reference in children where pointers.contains(reference.lastPathComponent.lowercased()) {
+            // A pointer that cannot be read may still refer to a generation.
+            guard let record = try? read(Manifest.self, at: reference),
+                  record.book.id == base.lastPathComponent,
+                  !record.book.chapters.isEmpty else { return }
+            retained.insert(record.generation)
+        }
+        for child in children {
+            guard let id = UUID(uuidString: child.lastPathComponent), !retained.contains(id),
+                  let values = try? child.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]),
+                  values.isDirectory == true, values.isSymbolicLink == false else { continue }
+            do { try fs.removeItem(at: child) }
+            catch { continue } // Retry on the next library scan.
+        }
+        if let remaining = try? fs.contentsOfDirectory(atPath: base.path), remaining.isEmpty {
+            do { try fs.removeItem(at: base) }
+            catch { return }
+        }
+    }
+
+    public func restoreSession() throws -> ReadingSession? {
+        if let saved = try readWithBackup(LastRead.self, at: selection) {
+            guard let id = saved.id else { return nil }
+            guard fs.fileExists(atPath: try folder(id).path) else {
+                try update(LastRead(id: nil), at: selection)
+                return nil
+            }
+            return try resumeSession(id)
+        }
+        // Older installs have no recorded selection. A single book can be resumed unambiguously.
+        let readable = try library().filter(\.isReadable)
+        guard readable.count == 1, let book = readable.first else { return nil }
+        return try resumeSession(book.id)
+    }
+
+    private func resumeSession(_ id: String) throws -> ReadingSession {
+        let book = try manifest(id).book
+        let position = try checkedPosition(for: book)
+        let index = position.flatMap { saved in book.chapters.firstIndex { $0.id == saved.chapterID } } ?? 0
+        _ = try chapter(at: index, in: id)
+        return try openSession(id)
+    }
+
+    public func lastReadBook() throws -> ReaderBook? {
+        guard let id = try readWithBackup(LastRead.self, at: selection)?.id,
+              fs.fileExists(atPath: try folder(id).path) else { return nil }
+        let record = try manifest(id)
+        guard !damagedGenerations.contains(record.generation) else { throw LibraryError.damaged }
+        _ = try checkedPosition(for: record.book)
+        _ = try bookmarks(id)
+        return record.book
     }
 
     public func loadBook() throws -> ReaderBook? {
@@ -190,6 +258,9 @@ public actor ReadingStore {
         let book = try manifest(id).book
         let position = try checkedPosition(for: book)
         let bookmarks = try bookmarks(id)
+        if try readWithBackup(LastRead.self, at: selection)?.id != id {
+            try update(LastRead(id: id), at: selection)
+        }
         let owner = UUID()
         owners[id] = owner
         return ReadingSession(book: book, position: position, bookmarks: bookmarks, owner: owner)
@@ -211,8 +282,9 @@ public actor ReadingStore {
         }
         let generation = UUID()
         let root = base.appendingPathComponent(generation.uuidString)
-        try fs.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { cleanGenerations(in: base) }
         do {
+            try fs.createDirectory(at: root, withIntermediateDirectories: true)
             if let original { try original.write(to: root.appendingPathComponent("original.epub"), options: .atomic) }
             var cover: String?
             for (i, chapter) in book.chapters.enumerated() {
@@ -239,7 +311,6 @@ public actor ReadingStore {
             try write(verified, at: pointer)
             if let old { damagedGenerations.remove(old.generation) }
         } catch {
-            // Unpublished generations are never read from the library index.
             throw (error as? LibraryError) ?? LibraryError.storage
         }
     }
@@ -281,10 +352,13 @@ public actor ReadingStore {
         catch { throw LibraryError.storage }
         lastSequence[id] = nil
         owners[id] = nil
+        if (try? readWithBackup(LastRead.self, at: selection))?.id == id {
+            try update(LastRead(id: nil), at: selection)
+        }
         // A successful rename removes the book from the library in one filesystem operation.
         // If cleanup is interrupted, retry it on the next scan.
         do { try fs.removeItem(at: trash) }
-        catch { throw LibraryError.storage }
+        catch { return }
     }
 
     public func settings() throws -> ReaderSettings {

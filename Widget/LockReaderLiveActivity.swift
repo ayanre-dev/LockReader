@@ -7,7 +7,12 @@ struct SpikeLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: SpikeActivity.self) { context in
             HStack {
-                Text(context.state.sample.rawValue)
+                VStack(alignment: .leading) {
+                    if let book = context.state.book {
+                        Text(book.title).font(.headline).lineLimit(1)
+                    }
+                    Text(context.state.sample.rawValue)
+                }
                 Spacer()
                 Button("Change text", intent: ChangeSampleText())
             }
@@ -15,7 +20,10 @@ struct SpikeLiveActivity: Widget {
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.center) {
-                    Text(context.state.sample.rawValue)
+                    VStack {
+                        if let book = context.state.book { Text(book.title).lineLimit(1) }
+                        Text(context.state.sample.rawValue)
+                    }
                 }
                 DynamicIslandExpandedRegion(.bottom) {
                     Button("Change text", intent: ChangeSampleText())

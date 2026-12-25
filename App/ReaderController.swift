@@ -58,8 +58,9 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
         webView.accessibilityIdentifier = "epub-web-view"
     }
 
-    func restore() async {
-        guard !restored, !busy else { return }
+    @discardableResult
+    func restore() async -> Bool {
+        guard !restored, !busy else { return false }
         busy = true
         defer { busy = false }
         do {
@@ -67,12 +68,16 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
             settings = try await store.settings()
             library = try await store.library()
             restored = true
-            if let first = library.first(where: { $0.isReadable }) { try await load(first.id) }
+            if let session = try await store.restoreSession() {
+                install(session)
+                return true
+            }
         } catch {
             show(error)
             do { library = try await store.library() }
             catch { show(error) }
         }
+        return false
     }
 
     func open(_ url: URL) async -> Bool {
@@ -111,7 +116,10 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
     }
 
     private func load(_ id: String) async throws {
-        let session = try await store.openSession(id)
+        install(try await store.openSession(id))
+    }
+
+    private func install(_ session: ReadingSession) {
         sessionOwner = session.owner
         bookmarks = session.bookmarks
         install(session.book, position: session.position)
@@ -123,6 +131,7 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
         defer { busy = false }
         do {
             if book?.id == id { await saveCurrentPosition() }
+            try await store.delete(id)
             if book?.id == id {
                 revision = UUID()
                 book = nil
@@ -132,7 +141,6 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
                 loadingNavigation = nil
                 ready = false
             }
-            try await store.delete(id)
             library = try await store.library()
         } catch {
             show(error)
@@ -287,7 +295,10 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
             let chapter = try await store.chapter(at: index, in: book.id)
             guard revision == request, let html = chapterHTML(chapter) else { return (nil, "Chapter unavailable") }
             return (html, nil)
-        } catch { return (nil, "Chapter unavailable") }
+        } catch {
+            if revision == request { await SampleSync.refreshActivity(store: store) }
+            return (nil, "Chapter unavailable")
+        }
     }
 
     fileprivate func receive(_ message: WKScriptMessage) -> (Any?, String?) {
