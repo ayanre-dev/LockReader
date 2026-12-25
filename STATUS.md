@@ -8,12 +8,20 @@ GitHub Actions ad-hoc signs the app and Live Activity extension for iLoader to r
 
 ## M1 reader engine
 
-M1 opens one locally imported EPUB at a time, with vertical Japanese pagination by default, a horizontal layout option, chapter jumps, and text-size controls. Saved positions use book and chapter IDs, a block index, and a grapheme offset. Book markup is reduced to a safe local subset before WebKit renders it. The current reader supports reflowable UTF-8 XHTML, ruby, and local PNG, JPEG, GIF, and WebP images. It uses the EPUB spine for chapter order and headings for labels.
+M1 opens one locally imported EPUB at a time, with vertical Japanese pagination by default, a horizontal layout option, chapter jumps, and text-size controls. Saved positions use book and chapter IDs, a block index, and a grapheme offset. Book markup is reduced to a safe local subset before WebKit renders it. The current reader supports reflowable UTF-8 XHTML, ruby, and local PNG, JPEG, GIF, and WebP images. It uses the EPUB spine for page turns and prefers EPUB 3 navigation or EPUB 2 NCX entries for chapter jumps, including anchors within one file. Spine headings cover books without usable chapter links.
 
 GitHub Actions passed the device build and IPA upload, import and position tests, M0 regressions, and the Foliate WebKit test on an iOS 18.5 simulator. The simulator verified vertical page advance, ruby, local image loading, anchor retention after font size and writing mode changes, and a chapter jump. Foliate remains the engine. The test-only Xcode 16.4 WebKit overlay fix stays outside the device IPA. [Passing M1 CI](https://github.com/ayanre-dev/LockReader/actions/runs/51677257838) · [M1 IPA](https://github.com/ayanre-dev/LockReader/actions/runs/51677257838/artifacts/17806041009)
 
 M1 still needs an iPhone check for visual quality, page-turn speed on both original fixtures, position across a full relaunch, invalid and protected file messages, and the Live Activity on the same install.
 
+
+### M1 follow-up
+
+Horizontal swipes and left/right reading-area taps share the page buttons' turning operation. The footer shows the current reflowed page within the spine section. Saved locations still use text anchors. Reopen the EPUB from Files to get its indexed chapter links and SVG-wrapped raster illustrations.
+
+The sanitizer rebuilds direct raster images inside SVG wrappers. Reader failures release the load state so Retry chapter or Resume can reopen the saved position. The original review fixture tests the image allowlist, the saved glyph's viewport geometry after a delay and after restoring a new reader from disk, and retry after a rejected chapter and a simulated web-process termination callback. The four deferred review items are listed under M2 in PLAN.md.
+
+Follow-up CI passed, including SVG raster extraction, delayed glyph visibility after reflow and reopening from disk, retry after rejected chapter loads, and simulated web-process termination. The device IPA was downloaded and checked. M1 remains open for the owner's phone checks of touch gestures, chapter targets in their EPUB, visual position after a full relaunch, and large-book speed. [Follow-up CI](https://github.com/ayanre-dev/LockReader/actions/runs/51682631644) · [IPA artifact](https://github.com/ayanre-dev/LockReader/actions/runs/51682631644/artifacts/17807693538)
 ## M0 verification
 
 Windows checks passed for the YAML configuration, Bash workflow syntax and original handoff documents.
