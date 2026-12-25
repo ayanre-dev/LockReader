@@ -69,7 +69,17 @@ Stage 1 builds three lines from sanitized chapter text, excludes ruby annotation
 
 Stage 2 adds Previous, Next and End in the Live Activity, with Start and a duration picker in the app. The app and the Lock Screen use the same last-read EPUB and position. The chosen font is applied with monochrome styling. Expired sessions display finished from the stale date and end the next time the app or intent runs. The M0 sample controls have been replaced in the app. The UI persistence test now exercises the actual session controls.
 
-M3 simulator and IPA validation are in progress. Physical iPhone checks will cover text fit with each font, authenticated buttons after swiping the app away, position sync, rapid taps and expiry. The app processes each action delivered by iOS through one queue. Device delivery and signing still need the owner's check. Stage 3 is gated on the owner's result and approval.
+Stage 2 commit `ef8bee2` passed the device build, IPA upload, 30 unit tests and one simulator UI test. Windows verified the IPA archive, both bundle IDs, the reading activity and the bundled reader. The six shared grapheme fixtures passed locally and in CI. Coverage includes 100 rapid turns in each direction with an exact round trip after reopening the store, legacy migration through the turn path without a reader UI, stale reader writes, book switches and deletion, chapter and book boundaries, corrupt chapters, expiry and the combined ActivityKit payload size. The Core-only run passed all its new tests and timed out in the existing Copy-and-swipe test. Copy and swipe passed in the final run. [Stage 2 CI](https://github.com/ayanre-dev/LockReader/actions/runs/51839693544) · [iLoader IPA](https://github.com/ayanre-dev/LockReader/actions/runs/51839693544/artifacts/17868888205) · [Core-only run](https://github.com/ayanre-dev/LockReader/actions/runs/51839031700)
+
+Physical iPhone checks remain open. Text wrapping uses a conservative width estimate, so check legibility on the actual Lock Screen with each font. The app queues each action delivered by iOS. The cold-path test uses a fresh store without reader UI. iOS delivery after swiping away the app, Live Activity signing and release timing still need the owner's check. Stage 3 is gated on the owner's result and approval.
+
+### M3 Stage 2 phone checklist
+
+1. Install the M3 IPA over your existing install with the same Apple Account in iLoader. Open LockReader, confirm your book and place survived, then open **Lock Screen** and start a session. Check that any old sample activity disappears and one reading activity appears.
+2. Check all three rows with Japanese, English, ruby and emoji. Change the app's font to Mincho, Gothic and Rounded and compare the Lock Screen result. Page across punctuation and check for repeated or missing text.
+3. Swipe LockReader away, authenticate, and try Next and Previous from the Lock Screen without opening the app. Do rapid turns, reverse them, and compare the same starting sentence. Reopen the app and confirm it lands where you left off on the Lock Screen.
+4. With a session running, switch to another book, or delete the session's book using a test copy. Check that the old buttons leave the other book's position alone.
+5. End the session from the app and the Lock Screen. Start a one-minute session, let it expire, and check that it says finished and ends when LockReader next runs.
 
 ## M0 verification
 
