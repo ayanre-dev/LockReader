@@ -182,7 +182,7 @@ final class ReaderWebTests: XCTestCase {
                     XCTAssertEqual(metric[1], Double(size), accuracy: 1, "Rendered glyph advance at \(size), vertical=\(vertical)")
                 }
                 let glyph = try await visibleCharacter(reader, location)
-                XCTAssertEqual(glyph, "?", "Saved glyph at \(size), vertical=\(vertical)")
+                XCTAssertEqual(glyph, "\u{6BB5}", "Saved glyph at \(size), vertical=\(vertical)")
             }
         }
     }

@@ -170,8 +170,8 @@
         paragraphMetrics() {
             const doc = paginator.getContents()[0].doc;
             const vertical = doc.defaultView.getComputedStyle(doc.body).writingMode === "vertical-rl";
-            const paragraphs = Array.from(doc.querySelectorAll("p")).filter(p => p.firstChild?.data?.startsWith("??"));
-            return [paragraphs[0], paragraphs[12], paragraphs[25]].map(paragraph => {
+            const paragraphs = Array.from(doc.querySelectorAll('[data-block="4"], [data-block="16"], [data-block="29"]'));
+            return paragraphs.map(paragraph => {
                 const range = doc.createRange();
                 range.setStart(paragraph.firstChild, 0);
                 range.setEnd(paragraph.firstChild, 2);
