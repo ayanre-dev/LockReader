@@ -26,6 +26,7 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
     @Published private var position: ReadingPosition?
     var isBookmarked: Bool { position.map { bookmarks.contains($0) } ?? false }
     private var revision = UUID()
+    private var sessionOwner: UUID?
     private var loadingNavigation: WKNavigation?
     private let chapterHTML: (ReaderBook.Chapter) -> String?
     private var restored = false
@@ -87,7 +88,8 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
             await saveCurrentPosition()
             do { try await store.saveBook(imported.book, original: imported.original) }
             catch LibraryError.duplicate {
-                // Open the existing entry and preserve its annotations.
+                show(LibraryError.duplicate)
+                return false
             }
             library = try await store.library()
             try await load(imported.book.id)
@@ -109,11 +111,10 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
     }
 
     private func load(_ id: String) async throws {
-        let next = try await store.book(id)
-        let saved = try await store.checkedPosition(for: next)
-        let marks = try await store.bookmarks(id)
-        bookmarks = marks
-        install(next, position: saved)
+        let session = try await store.openSession(id)
+        sessionOwner = session.owner
+        bookmarks = session.bookmarks
+        install(session.book, position: session.position)
     }
 
     func delete(_ id: String) async {
@@ -122,17 +123,21 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
         defer { busy = false }
         do {
             if book?.id == id { await saveCurrentPosition() }
-            try await store.delete(id)
             if book?.id == id {
                 revision = UUID()
                 book = nil
+                sessionOwner = nil
                 position = nil
                 bookmarks = []
                 loadingNavigation = nil
                 ready = false
             }
+            try await store.delete(id)
             library = try await store.library()
-        } catch { show(error) }
+        } catch {
+            show(error)
+            if let entries = try? await store.library() { library = entries }
+        }
     }
 
     func search(_ query: String) async throws -> [SearchHit] {
@@ -256,18 +261,18 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
     }
 
     func flushPosition() {
-        guard let position else { return }
+        guard let position, let sessionOwner else { return }
         let order = DispatchTime.now().uptimeNanoseconds
-        Task { await save(position, order: order) }
+        Task { await save(position, order: order, owner: sessionOwner) }
     }
 
-    private func saveCurrentPosition() async {
-        guard let position else { return }
-        await save(position, order: DispatchTime.now().uptimeNanoseconds)
+    func saveCurrentPosition() async {
+        guard let position, let sessionOwner else { return }
+        await save(position, order: DispatchTime.now().uptimeNanoseconds, owner: sessionOwner)
     }
 
-    private func save(_ position: ReadingPosition, order: UInt64) async {
-        do { try await store.save(position, sequence: order) }
+    private func save(_ position: ReadingPosition, order: UInt64, owner: UUID) async {
+        do { try await store.save(position, sequence: order, owner: owner) }
         catch {
             if book?.id == position.bookID { show(error) }
         }

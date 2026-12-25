@@ -73,6 +73,12 @@ final class EPUBTests: XCTestCase {
         struct Legacy: Encodable { let version = 1; let position: ReadingPosition }
         try JSONEncoder().encode(small).write(to: dir.appendingPathComponent("book.json"))
         try JSONEncoder().encode(Legacy(position: first)).write(to: dir.appendingPathComponent("position.json"))
+        let previous = ReadingPosition(bookID: small.id, chapterID: "ch1", blockIndex: 1, charOffset: 0)
+        let interrupted = dir.appendingPathComponent("Books/\(small.id)")
+        try FileManager.default.createDirectory(at: interrupted, withIntermediateDirectories: true)
+        let backupBytes = try JSONEncoder().encode(Legacy(position: previous))
+        try backupBytes.write(to: dir.appendingPathComponent("position.previous.json"))
+        try backupBytes.write(to: interrupted.appendingPathComponent("position.previous.json"))
         let store = ReadingStore(directory: dir)
         try await store.migrate()
         try await store.migrate()

@@ -35,6 +35,13 @@ public struct SearchHit: Identifiable, Sendable {
     public let excerpt: String
 }
 
+public struct ReadingSession: Sendable {
+    public let book: ReaderBook
+    public let position: ReadingPosition?
+    public let bookmarks: [ReadingPosition]
+    public let owner: UUID
+}
+
 public actor ReadingStore {
     public static let shared = ReadingStore(
         directory: URL.applicationSupportDirectory.appendingPathComponent("LockReader")
@@ -56,6 +63,8 @@ public actor ReadingStore {
     }
     private let directory: URL
     private var lastSequence: [String: UInt64] = [:]
+    private var owners: [String: UUID] = [:]
+    private var damagedGenerations: Set<UUID> = []
     private let fs = FileManager.default
 
     public init(directory: URL) { self.directory = directory }
@@ -69,7 +78,11 @@ public actor ReadingStore {
     }
 
     private func read<T: Codable>(_ type: T.Type, at url: URL) throws -> T {
-        let record = try JSONDecoder().decode(Record<T>.self, from: Data(contentsOf: url))
+        guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+              (1...48 * 1024 * 1024).contains(size),
+              let data = try? Data(contentsOf: url),
+              let record = try? JSONDecoder().decode(Record<T>.self, from: data)
+        else { throw LibraryError.damaged }
         guard record.version == 1 else { throw LibraryError.damaged }
         return record.value
     }
@@ -120,15 +133,23 @@ public actor ReadingStore {
             let source = directory.appendingPathComponent(name)
             if let value = positionRecord(source, book: book) { valid.append(value) }
         }
-        if fs.fileExists(atPath: directory.appendingPathComponent("position.json").path), valid.isEmpty {
+        if valid.isEmpty, oldPositions.contains(where: {
+            fs.fileExists(atPath: directory.appendingPathComponent($0).path)
+        }) {
             throw LibraryError.damaged
         }
-        if let first = valid.first, loadPosition(for: book) == nil {
-            if let previous = valid.dropFirst().first {
-                try JSONEncoder().encode(previous).write(to: target.appendingPathComponent("position.previous.json"), options: .atomic)
+        if let first = valid.first {
+            if fs.fileExists(atPath: positionURL.path) {
+                guard positionRecord(positionURL, book: book) != nil else { throw LibraryError.damaged }
+            } else {
+                if let previous = valid.dropFirst().first {
+                    let backup = target.appendingPathComponent("position.previous.json")
+                    try JSONEncoder().encode(previous).write(to: backup, options: .atomic)
+                    guard positionRecord(backup, book: book)?.position == previous.position else { throw LibraryError.damaged }
+                }
+                try JSONEncoder().encode(first).write(to: positionURL, options: .atomic)
+                guard positionRecord(positionURL, book: book)?.position == first.position else { throw LibraryError.damaged }
             }
-            try JSONEncoder().encode(first).write(to: positionURL, options: .atomic)
-            guard positionRecord(positionURL, book: book)?.position == first.position else { throw LibraryError.damaged }
         }
         let archive = directory.appendingPathComponent("M1-backup")
         try fs.createDirectory(at: archive, withIntermediateDirectories: true)
@@ -143,8 +164,12 @@ public actor ReadingStore {
 
     public func library() throws -> [LibraryEntry] {
         try fs.createDirectory(at: books, withIntermediateDirectories: true)
-        return try fs.contentsOfDirectory(at: books, includingPropertiesForKeys: nil)
-            .filter { !$0.lastPathComponent.hasPrefix(".") }.map { url in
+        let folders = try fs.contentsOfDirectory(at: books, includingPropertiesForKeys: nil)
+        for folder in folders where folder.lastPathComponent.hasPrefix(".deleted-") {
+            do { try fs.removeItem(at: folder) }
+            catch { continue }
+        }
+        return folders.filter { !$0.lastPathComponent.hasPrefix(".") }.map { url in
                 let id = url.lastPathComponent
                 guard let value = try? manifest(id) else {
                     return LibraryEntry(id: id, title: "Unreadable book", coverURL: nil, needsOriginal: false, isReadable: false)
@@ -161,11 +186,22 @@ public actor ReadingStore {
 
     public func book(_ id: String) throws -> ReaderBook { try manifest(id).book }
 
+    public func openSession(_ id: String) throws -> ReadingSession {
+        let book = try manifest(id).book
+        let position = try checkedPosition(for: book)
+        let bookmarks = try bookmarks(id)
+        let owner = UUID()
+        owners[id] = owner
+        return ReadingSession(book: book, position: position, bookmarks: bookmarks, owner: owner)
+    }
+
     public func saveBook(_ book: ReaderBook, original: Data? = nil) throws {
         let base = try folder(book.id)
         let pointer = base.appendingPathComponent("manifest.json")
         let old = try? manifest(book.id)
-        if original != nil, old?.original == true { throw LibraryError.duplicate }
+        if original != nil, let old, old.original, !damagedGenerations.contains(old.generation) {
+            throw LibraryError.duplicate
+        }
         if let original {
             guard SHA256.hash(data: original).map({ String(format: "%02x", $0) }).joined() == book.id
             else { throw LibraryError.damaged }
@@ -201,6 +237,7 @@ public actor ReadingStore {
             }
             if let old { try write(old, at: backup(pointer)) }
             try write(verified, at: pointer)
+            if let old { damagedGenerations.remove(old.generation) }
         } catch {
             // Unpublished generations are never read from the library index.
             throw (error as? LibraryError) ?? LibraryError.storage
@@ -212,8 +249,14 @@ public actor ReadingStore {
         guard value.book.chapters.indices.contains(index) else { throw LibraryError.damaged }
         let chapter = value.book.chapters[index]
         let root = try folder(id).appendingPathComponent(value.generation.uuidString)
-        let content = try read(ChapterFiles.self, at: root.appendingPathComponent("chapter-\(index).json"))
-        return .init(id: chapter.id, title: chapter.title, html: try content.render(at: root), blockCount: chapter.blockCount)
+        do {
+            let content = try read(ChapterFiles.self, at: root.appendingPathComponent("chapter-\(index).json"))
+            return .init(id: chapter.id, title: chapter.title, html: try content.render(at: root),
+                         blockCount: chapter.blockCount)
+        } catch {
+            damagedGenerations.insert(value.generation)
+            throw LibraryError.damaged
+        }
     }
 
     public func search(_ query: String, in id: String) throws -> [SearchHit] {
@@ -233,8 +276,15 @@ public actor ReadingStore {
 
     public func delete(_ id: String) throws {
         let url = try folder(id)
-        try fs.removeItem(at: url)
+        let trash = books.appendingPathComponent(".deleted-\(UUID().uuidString)")
+        do { try fs.moveItem(at: url, to: trash) }
+        catch { throw LibraryError.storage }
         lastSequence[id] = nil
+        owners[id] = nil
+        // A successful rename removes the book from the library in one filesystem operation.
+        // If cleanup is interrupted, retry it on the next scan.
+        do { try fs.removeItem(at: trash) }
+        catch { throw LibraryError.storage }
     }
 
     public func settings() throws -> ReaderSettings {
@@ -275,7 +325,8 @@ public actor ReadingStore {
         return nil
     }
 
-    public func save(_ position: ReadingPosition, sequence: UInt64) throws {
+    public func save(_ position: ReadingPosition, sequence: UInt64, owner: UUID? = nil) throws {
+        if let owner, owners[position.bookID] != owner { return }
         guard sequence > (lastSequence[position.bookID] ?? 0) else { return }
         let book = try manifest(position.bookID).book
         let base = try folder(book.id)
@@ -302,4 +353,3 @@ public actor ReadingStore {
         return record
     }
 }
-

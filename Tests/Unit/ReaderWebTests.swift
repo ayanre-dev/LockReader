@@ -247,6 +247,61 @@ final class ReaderWebTests: XCTestCase {
     }
 
     @MainActor
+    func testSearchJumpsToVisibleTextAndSettingsPersistInWebKit() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let reader = ReaderController(directory: directory)
+        let window = try show(reader)
+        defer { window.isHidden = true }
+        let opened = await reader.open(try EPUBTests.fixture("M2-Illustrated"))
+        XCTAssertTrue(opened)
+        reader.prepareWebView()
+        try await waitFor { reader.ready }
+        let results = try await reader.search("探索語")
+        let target = try XCTUnwrap(results.first?.position)
+        await reader.jump(to: target.chapterID, blockIndex: target.blockIndex, charOffset: target.charOffset)
+        let initial = try await visibleCharacter(reader, target)
+        XCTAssertEqual(initial, "探")
+
+        var settings = ReaderSettings()
+        settings.vertical = false
+        settings.fontSize = 24
+        settings.font = "Gothic"
+        settings.spacing = 2.2
+        settings.dark = true
+        await reader.layout(settings)
+        await reader.saveCurrentPosition()
+
+        let relaunched = ReaderController(directory: directory)
+        let nextWindow = try show(relaunched)
+        defer { nextWindow.isHidden = true }
+        await relaunched.restore()
+        relaunched.prepareWebView()
+        try await waitFor { relaunched.ready }
+        let glyph = try await visibleCharacter(relaunched, target)
+        XCTAssertEqual(glyph, "探")
+        let result = try await relaunched.webView.callAsyncJavaScript("""
+            const doc = document.querySelector("foliate-paginator").getContents()[0].doc;
+            const computed = doc.defaultView.getComputedStyle(doc.body);
+            const dot = doc.defaultView.getComputedStyle(doc.querySelector(".lr-emphasis"));
+            const number = doc.defaultView.getComputedStyle(doc.querySelector(".lr-sideways"));
+            const character = doc.querySelector(".lr-character");
+            return { size: computed.fontSize, font: computed.fontFamily, direction: computed.writingMode,
+                     lineHeight: parseFloat(computed.lineHeight), background: computed.backgroundColor,
+                     emphasis: dot.getPropertyValue("text-emphasis-style"),
+                     orientation: number.textOrientation, image: character.naturalWidth > 0 };
+            """, arguments: [:], in: nil, contentWorld: .page)
+        let styles = try XCTUnwrap(result as? [String: Any])
+        XCTAssertEqual(styles["size"] as? String, "24px")
+        XCTAssertEqual(styles["font"] as? String, "sans-serif")
+        XCTAssertEqual(styles["direction"] as? String, "horizontal-tb")
+        XCTAssertEqual(try XCTUnwrap(styles["lineHeight"] as? Double), 52.8, accuracy: 0.2)
+        XCTAssertEqual(styles["background"] as? String, "rgb(23, 23, 23)")
+        XCTAssertEqual(styles["emphasis"] as? String, "filled dot")
+        XCTAssertEqual(styles["orientation"] as? String, "sideways")
+        XCTAssertEqual(styles["image"] as? Bool, true)
+    }
+    @MainActor
     private func show(_ reader: ReaderController) throws -> UIWindow {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)

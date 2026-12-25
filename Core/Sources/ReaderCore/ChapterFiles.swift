@@ -74,4 +74,3 @@ struct ChapterFiles: Codable {
         return results
     }
 }
-

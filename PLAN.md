@@ -46,7 +46,8 @@ Accept: bad, DRM-protected, huge and duplicate files give a clear message and ne
 
 - Store chapter content and image resources separately to avoid decoding the entire book on open.
 - Keep an independent saved position for each book.
-- Persist writing direction and text size across app relaunches.
+- Persist font, text size, line spacing, writing direction and theme across app relaunches.
+- Verify M1 book and position migration before retiring the old files. Keep the original EPUB for new imports and keep positions and bookmarks when re-importing the same file.
 - Preserve a safe subset of publisher styling, including emphasis dots, sideways-set numbers, and special-character images.
 
 **M3 Lock screen.** Live Activity, session timer, images.

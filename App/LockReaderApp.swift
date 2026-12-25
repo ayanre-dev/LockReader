@@ -21,7 +21,7 @@ private struct SpikeView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
+                LazyVStack(alignment: .leading, spacing: 16) {
                     Button("Open EPUB") { choosingFile = true }
                         .buttonStyle(.borderedProminent)
                         .disabled(reader.busy)

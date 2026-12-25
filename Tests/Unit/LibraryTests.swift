@@ -1,4 +1,4 @@
-﻿import Foundation
+import Foundation
 import ReaderCore
 import XCTest
 
@@ -104,5 +104,29 @@ final class LibraryTests: XCTestCase {
         XCTAssertEqual(updatedPosition, saved)
         XCTAssertEqual(bookmarks, [saved])
         XCTAssertEqual(updatedSettings, settings)
+    }
+
+    func testSwitchingReaderInstancesRejectsOldWritesPerBook() async throws {
+        let small = try EPUB.open(EPUBTests.fixture("Japanese-Small"))
+        let large = try EPUB.open(EPUBTests.fixture("Japanese-Large"))
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = ReadingStore(directory: dir)
+        try await store.saveBook(small)
+        try await store.saveBook(large)
+        let obsolete = try await store.openSession(small.id).owner
+        let other = try await store.openSession(large.id).owner
+        let current = try await store.openSession(small.id).owner
+        let old = ReadingPosition(bookID: small.id, chapterID: "ch1", blockIndex: 1, charOffset: 0)
+        let latest = ReadingPosition(bookID: small.id, chapterID: "ch1", blockIndex: 2, charOffset: 0)
+        let independent = ReadingPosition(bookID: large.id, chapterID: "ch1", blockIndex: 3, charOffset: 0)
+        try await store.save(latest, sequence: 10, owner: current)
+        try await store.save(old, sequence: 9, owner: current)
+        try await store.save(old, sequence: 12, owner: obsolete)
+        try await store.save(independent, sequence: 1, owner: other)
+        let actual = try await store.checkedPosition(for: small)
+        let actualOther = try await store.checkedPosition(for: large)
+        XCTAssertEqual(actual, latest)
+        XCTAssertEqual(actualOther, independent)
     }
 }
