@@ -30,6 +30,27 @@ WebKit receives long presses directly for native selection handles. The reader t
 
 The first two builds of font sizing and Copy failed because the Copy and swipe test did not see events from the sandboxed chapter. The font sweep passed in the manual run. The UIKit and toolbar Copy build passed CI. Simulator tests measured three paragraphs on all 46 size steps, checked that the saved glyph stayed visible, verified the furigana-free selection text, and checked that gesture-driven page turns respect selection. The IPA was downloaded and verified. [Passing CI](https://github.com/ayanre-dev/LockReader/actions/runs/51778891485) · [IPA artifact](https://github.com/ayanre-dev/LockReader/actions/runs/51778891485/artifacts/17845009637) [Earlier simulator log](https://github.com/ayanre-dev/LockReader/actions/runs/51776189282) Physical iPhone font rendering, native selection handles, and the system clipboard are still phone checks.
 
+## M2 library
+
+The library imports local EPUBs, displays covers, and asks for confirmation before deleting a book. Chapters opens the table of contents. Search and bookmarks jump to saved text coordinates. Layout saves font, size, line spacing, writing direction and theme across launches.
+
+On upgrade, the reader writes and reads back the M1 book and position under the same EPUB SHA-256 ID before moving the legacy files to `M1-backup`. Each book has its own saved position and bookmarks. The store rejects late position writes from an older reader session for the same book. Chapter HTML and raster images are loaded from separate files as needed. Future imports retain their original EPUB. Please re-import the exact original file of your M1 book to restore publisher styling. That import uses the same book ID and keeps your position and bookmarks.
+
+The reader translates allowlisted emphasis dots, combined or sideways numbers, and inline character images into its own styles. It supports inline styles and simple selectors in local chapter stylesheets. The sanitizer and chapter script restrictions remain in force. Imports are bounded and still parse all chapters once before saving. Very large books near the import limit and long searches remain phone performance checks.
+
+GitHub Actions passed the device build, IPA upload, 19 unit tests and the existing simulator UI test on commit `13d92e9`. Tests covered interrupted M1 migration, independent positions across books and reader sessions, duplicate re-import with bookmarks, corrupt chapter isolation, a 64-chapter illustrated EPUB, and actual WebKit rendering and saved text visibility after reopening. The M1 font sweep, Copy and retry tests passed on this run. Windows checks validated the original fixture, shared grapheme cases and contents of the downloaded IPA. [M2 CI](https://github.com/ayanre-dev/LockReader/actions/runs/51831293888) · [M2 IPA](https://github.com/ayanre-dev/LockReader/actions/runs/51831293888/artifacts/17866676393)
+
+An earlier simulator run reported WebKit's computed emphasis value as `dot` and the test expected its expanded spelling. That assertion was corrected. The same run also timed out in the existing chapter-retry test. Retry passed on the final run and stays on the phone checklist. The unfinished M1 phone checks above still apply. [Earlier CI log](https://github.com/ayanre-dev/LockReader/actions/runs/51829449065)
+
+### Phone checklist
+
+1. In Windows, import the M2 IPA into iLoader with the same Apple Account and install it over M1. Open your migrated book and check the same sentence is visible before re-importing the exact original EPUB. Confirm your place is still there afterward.
+2. Import a second EPUB, check both covers and the table of contents, then leave each book on a different sentence. Force-close and reopen LockReader, then verify both positions. Search for Japanese text, open a result, save a bookmark, and reopen it after another launch.
+3. Change font, size, spacing, direction and theme, then relaunch. Cycle the font size down to 14 and back up to 36 in both directions. Check immediately rendered text, the same visible sentence, ruby, emphasis dots, sideways numbers, inline characters and SVG-wrapped illustrations.
+4. Verify page buttons, side taps and swipes. Long-press, adjust selection handles and paste copied text into Notes. Check that selection keeps the page still, Copy omits furigana, and swipes work again after clearing selection.
+5. Open a large illustrated EPUB and check import and page-turn speed. Try an invalid and a protected EPUB, then reopen a valid one. Cancel deletion once, then confirm deletion of a test book and check the other book remains. Retry any chapter that fails to open.
+6. Start the Live Activity and use both buttons to verify the app and Lock Screen stay in sync.
+
 ## M0 verification
 
 Windows checks passed for the YAML configuration, Bash workflow syntax and original handoff documents.
