@@ -154,6 +154,40 @@ final class ReaderWebTests: XCTestCase {
     }
 
     @MainActor
+    func testEveryFontStepUpdatesParagraphsAndKeepsTheVisibleAnchor() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let reader = ReaderController(directory: directory)
+        let window = try show(reader)
+        defer { window.isHidden = true }
+        let opened = await reader.open(try EPUBTests.fixture("Reader-Review"))
+        XCTAssertTrue(opened)
+        reader.prepareWebView()
+        try await waitFor { reader.ready }
+
+        let location = ReadingPosition(bookID: try XCTUnwrap(reader.book?.id),
+                                       chapterID: "ch1", blockIndex: 44, charOffset: 0)
+        await reader.jump(to: location.chapterID, blockIndex: location.blockIndex)
+        let sizes = Array(stride(from: 36, through: 14, by: -2)) + Array(stride(from: 16, through: 36, by: 2))
+        for vertical in [true, false] {
+            for size in sizes {
+                await reader.layout(vertical: vertical, fontSize: size)
+                let result = try await reader.webView.callAsyncJavaScript(
+                    "return LockReader.paragraphMetrics()", arguments: [:], in: nil, contentWorld: .page
+                )
+                let metrics = try XCTUnwrap(result as? [[Double]])
+                XCTAssertEqual(metrics.count, 3)
+                for metric in metrics {
+                    XCTAssertEqual(metric[0], Double(size), accuracy: 0.1, "CSS size at \(size), vertical=\(vertical)")
+                    XCTAssertEqual(metric[1], Double(size), accuracy: 1, "Rendered glyph advance at \(size), vertical=\(vertical)")
+                }
+                let glyph = try await visibleCharacter(reader, location)
+                XCTAssertEqual(glyph, "?", "Saved glyph at \(size), vertical=\(vertical)")
+            }
+        }
+    }
+
+    @MainActor
     private func show(_ reader: ReaderController) throws -> UIWindow {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
