@@ -61,6 +61,16 @@ GitHub Actions passed the device build, IPA upload, 24 unit tests and one simula
 
 Phone checks for this follow-up are pending. Open two books in turn, force-close and reopen LockReader, and compare the resumed book with the Live Activity title. Delete that book and confirm the library and sample remain available. The earlier M1 phone checks still apply.
 
+## M3 text Live Activity
+
+The unchanged M2 baseline passed 24 unit tests and one simulator UI test before M3 edits. [Baseline CI](https://github.com/ayanre-dev/LockReader/actions/runs/51837076094)
+
+Stage 1 builds three lines from sanitized chapter text, excludes ruby annotations, and uses the app's grapheme coordinates. The per-book position record now writes version 2 with Previous and Next history and still reads version 1. Each lock screen move commits the position and its history together and invalidates the old in-app reader session.
+
+Stage 2 adds Previous, Next and End in the Live Activity, with Start and a duration picker in the app. The app and the Lock Screen use the same last-read EPUB and position. The chosen font is applied with monochrome styling. Expired sessions display finished from the stale date and end the next time the app or intent runs. The M0 sample controls have been replaced in the app. The UI persistence test now exercises the actual session controls.
+
+M3 simulator and IPA validation are in progress. Physical iPhone checks will cover text fit with each font, authenticated buttons after swiping the app away, position sync, rapid taps and expiry. The app processes each action delivered by iOS through one queue. Device delivery and signing still need the owner's check. Stage 3 is gated on the owner's result and approval.
+
 ## M0 verification
 
 Windows checks passed for the YAML configuration, Bash workflow syntax and original handoff documents.

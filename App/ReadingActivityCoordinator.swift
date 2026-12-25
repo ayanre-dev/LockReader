@@ -1,0 +1,218 @@
+import ActivityKit
+import Foundation
+import ReaderCore
+
+struct ReadingActivityRequest {
+    let attributes: ReadingActivity
+
+    func turn(forward: Bool, store: ReadingStore) async throws -> ReadingActivity.ContentState {
+        let page = try await store.moveOnLockScreen(
+            forward ? .next : .previous, bookID: attributes.bookID, deadline: attributes.deadline
+        )
+        return Self.content(page)
+    }
+
+    static func content(_ page: LockReadingPage) -> ReadingActivity.ContentState {
+        makeContent(title: page.title, lines: page.lines, font: page.font,
+                    hasPrevious: page.hasPrevious, hasNext: page.hasNext)
+    }
+
+    static func makeContent(
+        title: String, lines: [String], font: String, hasPrevious: Bool, hasNext: Bool
+    ) -> ReadingActivity.ContentState {
+        func boundedTitle(_ value: String) -> String {
+            var output = ""
+            var bytes = 0
+            for glyph in value {
+                let size = String(glyph).utf8.count
+                guard bytes + size <= 100 else { break }
+                output.append(glyph)
+                bytes += size
+            }
+            return output.isEmpty ? "LockReader" : output
+        }
+        let rows = Array(lines.prefix(3))
+        return ReadingActivity.ContentState(
+            title: boundedTitle(title), lines: rows + Array(repeating: "", count: 3 - rows.count),
+            font: ["Mincho", "Gothic", "Rounded"].contains(font) ? font : "Mincho",
+            hasPrevious: hasPrevious, hasNext: hasNext, status: .reading
+        )
+    }
+
+    func fits(_ state: ReadingActivity.ContentState) -> Bool {
+        let encoder = JSONEncoder()
+        guard let staticData = try? encoder.encode(attributes),
+              let content = try? encoder.encode(state) else { return false }
+        return staticData.count + content.count < 4096
+    }
+}
+
+@MainActor
+enum ReadingActivityCoordinator {
+    static let positionChanged = Notification.Name("LockReader.lockPositionChanged")
+    private static let queue = ActivityUpdateQueue()
+    private static var requestedActivity: Activity<ReadingActivity>?
+    private static var lastSent: [String: ReadingActivity.ContentState] = [:]
+
+    static func start(minutes: Int, store: ReadingStore = .shared) async -> String {
+        await queue.run {
+            await dismissLegacy()
+            let existing = await current()
+            guard (1...480).contains(minutes) else { return "Choose a session length." }
+            guard ActivityAuthorizationInfo().areActivitiesEnabled else { return "Live Activities are disabled." }
+            do {
+                let page = try await store.lockPage()
+                if let existing, existing.attributes.bookID == page.position.bookID,
+                   Date() < existing.attributes.deadline {
+                    await update(existing, state: ReadingActivityRequest.content(page))
+                    return "Reading session is running."
+                }
+                let attributes = ReadingActivity(
+                    sessionID: UUID().uuidString, bookID: page.position.bookID,
+                    deadline: Date().addingTimeInterval(TimeInterval(minutes * 60))
+                )
+                let state = ReadingActivityRequest.content(page)
+                guard ReadingActivityRequest(attributes: attributes).fits(state) else {
+                    return "This page is too large for the Lock Screen."
+                }
+                if let existing { await finish(existing, status: .ended) }
+                let activity = try Activity.request(
+                    attributes: attributes, content: content(state, attributes: attributes), pushType: nil
+                )
+                requestedActivity = activity
+                lastSent[activity.id] = state
+                return "Reading session started."
+            } catch let error as LockReadingError {
+                if let existing { await show(error, in: existing) }
+                return error.errorDescription ?? "Could not start reading."
+            } catch {
+                if let existing { await show(error, in: existing) }
+                return "Could not start reading. Try reopening the book."
+            }
+        }
+    }
+
+    static func move(sessionID: String, forward: Bool, store: ReadingStore = .shared) async {
+        await queue.run {
+            await dismissLegacy()
+            guard let activity = await current(), activity.attributes.sessionID == sessionID else { return }
+            do {
+                let request = ReadingActivityRequest(attributes: activity.attributes)
+                let state = try await request.turn(forward: forward, store: store)
+                NotificationCenter.default.post(name: positionChanged, object: nil)
+                await update(activity, state: state)
+            } catch LockReadingError.expired {
+                await finish(activity, status: .finished)
+            } catch {
+                await show(error, in: activity)
+            }
+        }
+    }
+
+    static func refresh(store: ReadingStore = .shared) async {
+        await queue.run {
+            await dismissLegacy()
+            guard let activity = await current() else { return }
+            do {
+                let page = try await store.lockPage(bookID: activity.attributes.bookID)
+                await update(activity, state: ReadingActivityRequest.content(page))
+            } catch {
+                await show(error, in: activity)
+            }
+        }
+    }
+
+    static func end(sessionID: String? = nil) async -> String {
+        await queue.run {
+            await dismissLegacy()
+            guard let activity = await current(),
+                  sessionID == nil || sessionID == activity.attributes.sessionID else {
+                return "No reading session is running."
+            }
+            await finish(activity, status: .ended)
+            return "Reading session ended."
+        }
+    }
+
+    static func retireLegacy() async {
+        await queue.run { await dismissLegacy() }
+    }
+
+    private static func dismissLegacy() async {
+        for activity in Activity<SpikeActivity>.activities where activity.activityState != .dismissed {
+            await activity.end(nil, dismissalPolicy: .immediate)
+        }
+    }
+
+    private static func current() async -> Activity<ReadingActivity>? {
+        var activities = Activity<ReadingActivity>.activities
+        if let requestedActivity, !activities.contains(where: { $0.id == requestedActivity.id }) {
+            activities.append(requestedActivity)
+        }
+        let ids = Set(activities.map(\.id))
+        lastSent = lastSent.filter { ids.contains($0.key) }
+        var selection: Activity<ReadingActivity>?
+        for activity in activities {
+            let state = activity.activityState
+            if state == .ended || state == .dismissed {
+                if state == .ended { await finish(activity, status: .ended) }
+                if requestedActivity?.id == activity.id { requestedActivity = nil }
+                lastSent[activity.id] = nil
+                continue
+            }
+            if Date() >= activity.attributes.deadline {
+                await finish(activity, status: .finished)
+            } else if state == .active || state == .stale {
+                if selection == nil { selection = activity }
+                else { await finish(activity, status: .ended) }
+            }
+        }
+        return selection
+    }
+
+    private static func show(_ error: Error, in activity: Activity<ReadingActivity>) async {
+        var state = lastSent[activity.id] ?? activity.content.state
+        switch error as? LockReadingError {
+        case .beginning: state.status = .beginning; state.hasPrevious = false
+        case .end: state.status = .end; state.hasNext = false
+        case .bookChanged, .noBook: state.status = .bookChanged
+        default: state.status = .unavailable
+        }
+        await update(activity, state: state)
+    }
+
+    private static func content(
+        _ state: ReadingActivity.ContentState, attributes: ReadingActivity
+    ) -> ActivityContent<ReadingActivity.ContentState> {
+        ActivityContent(state: state, staleDate: attributes.deadline)
+    }
+
+    private static func update(
+        _ activity: Activity<ReadingActivity>, state: ReadingActivity.ContentState
+    ) async {
+        if Date() >= activity.attributes.deadline {
+            await finish(activity, status: .finished, keeping: state)
+            return
+        }
+        guard activity.activityState == .active || activity.activityState == .stale else { return }
+        let request = ReadingActivityRequest(attributes: activity.attributes)
+        var outgoing = state
+        if !request.fits(outgoing) {
+            outgoing = lastSent[activity.id] ?? activity.content.state
+            outgoing.status = .unavailable
+        }
+        await activity.update(content(outgoing, attributes: activity.attributes))
+        lastSent[activity.id] = outgoing
+    }
+
+    private static func finish(
+        _ activity: Activity<ReadingActivity>, status: ReadingActivity.Status,
+        keeping state: ReadingActivity.ContentState? = nil
+    ) async {
+        var final = state ?? lastSent[activity.id] ?? activity.content.state
+        final.status = status
+        await activity.end(content(final, attributes: activity.attributes), dismissalPolicy: .immediate)
+        if requestedActivity?.id == activity.id { requestedActivity = nil }
+        lastSent[activity.id] = nil
+    }
+}

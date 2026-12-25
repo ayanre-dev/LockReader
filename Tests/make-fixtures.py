@@ -114,6 +114,12 @@ cases = [
     {"parts": ["\f\r\n\t "], "normalized": "", "count": 0},
     {"parts": ["雪", "\u00a0", "月"], "normalized": "雪 月", "count": 3},
 ]
+cases.extend([
+    {"parts": [" 私は ", "空", " と", "AI👩‍👩‍👧‍👦", "。 "], "normalized": "私は 空 とAI👩‍👩‍👧‍👦。", "count": 10,
+     "markup": '<p data-block="0"> 私は <ruby>空<rp>(</rp><rt>そら</rt><rp>)</rp></ruby> と<br>AI👩‍👩‍👧‍👦。 </p>'},
+    {"parts": ["「Mix 42」 ", "猫", "、", "次。」"], "normalized": "「Mix 42」 猫、次。」", "count": 14,
+     "markup": '<p data-block="0">「Mix 42」 <ruby>猫<rt>ねこ</rt></ruby>、次。」</p>'},
+])
 (ROOT / "PositionText.json").write_text(json.dumps(cases, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 def m2_book():

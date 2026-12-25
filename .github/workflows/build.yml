@@ -1,4 +1,4 @@
-name: LockReader M2
+name: LockReader M3 text
 on: [push, pull_request, workflow_dispatch]
 
 permissions:
@@ -43,12 +43,12 @@ jobs:
           codesign --force --sign - "$app"
           codesign --verify --deep --strict "$app"
           cd "$staging"
-          zip -qry "$RUNNER_TEMP/LockReader-M2.ipa" Payload
+          zip -qry "$RUNNER_TEMP/LockReader-M3-Text.ipa" Payload
       - name: Upload IPA
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: LockReader-M2
-          path: ${{ runner.temp }}/LockReader-M2.ipa
+          name: LockReader-M3-Text
+          path: ${{ runner.temp }}/LockReader-M3-Text.ipa
           if-no-files-found: error
       - name: Run simulator tests
         run: |

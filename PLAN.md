@@ -10,17 +10,16 @@
 
 **Lock screen**
 - The Live Activity is the lock screen reader. The rectangular widget was explored in M0 and is outside the feature scope going forward.
-- Live Activity: 3 lines, previous, next, image toggle, bookmark, shuffle.
+- The text Live Activity shows three lines, Previous, Next and End. Start it from the app with a chosen session length.
+- Image support is a separate stage that starts only after the owner approves the text build.
 - Session length chosen by the user (iOS caps a Live Activity at 8 hours).
 - One reading position shared by the Live Activity and reader.
 - Black and white.
 
 **What gets read**
-- A session resumes the chosen EPUB or saved novel.
-- With nothing chosen, it opens chapter 1 of a random novel.
-- Bookmark saves that novel to the library at the current line.
-- Next at the end of a chapter continues the same novel. Shuffle picks another.
-- Random pool: a mix of hand-picked anime-adapted web novels and popular Syosetu rankings.
+- An M3 session opens the last-read EPUB. Choose an EPUB in the app before starting a session.
+- Next at the end of a chapter continues the same book. The last page stays visible at the end.
+- Web sources and random picks belong to M4 and later.
 
 **Web sources**
 - Syosetu first, then Kakuyomu, then Aozora Bunko (mostly older literature). Paste a link to add a novel.
@@ -50,8 +49,9 @@ Accept: bad, DRM-protected, huge and duplicate files give a clear message and ne
 - Verify M1 book and position migration before retiring the old files. Keep the original EPUB for new imports and keep positions and bookmarks when re-importing the same file.
 - Preserve a safe subset of publisher styling, including emphasis dots, sideways-set numbers, and special-character images.
 
-**M3 Lock screen.** Live Activity, session timer, images.
-Accept: 200 presses in a row keep the position correct; reader and lock screen agree; correct after reboot.
+**M3 Lock screen.** Stage 1 builds the Core line engine. Stage 2 ships the text Live Activity and session controls, then stops for phone feedback. Accept after verifying 100 rapid presses, exact reversal across relaunch, cold buttons, shared position, and the session deadline.
+
+Stage 3 requires owner approval. First ship only the App Group check for an iLoader-signed install, with the group entitlement in CI signing. Wait for that phone result. A working group enables a downscaled nearest-image toggle. Otherwise the image button opens the app at the nearest image. The action is disabled if the chapter has no image.
 
 **M4 Web novels.** Syosetu, offline cache, random picks, save.
 Accept: every failure in the table in IMPLEMENTATION.md has a passing test.

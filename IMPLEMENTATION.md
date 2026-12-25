@@ -3,7 +3,7 @@
 ## Layout
 - `App/` SwiftUI screens, reader web view.
 - `Widget/` Live Activity presentation in the WidgetKit extension required by ActivityKit.
-- `Shared/` sample state, intent and activity attributes.
+- `Shared/` reading intent and ActivityKit attributes. The historical sample attributes remain available to dismiss activities created by earlier installs.
 - `Core/` Swift package: models, EPUB parsing, sources, pagination of lock screen lines, storage. No UIKit, so it is easy to test.
 - `.github/workflows/build.yml`, `project.yml`, `Tests/Fixtures/`.
 
@@ -30,15 +30,15 @@ Based on a third-party summary of its reader (deepwiki.com/KolbyML/Manatan), not
 - One store actor in the app owns writes. Writes are atomic. Keep the previous good file and restore it if decoding fails. Version the schema.
 
 ## Lock screen text
-- Build lines from the reading position and measured Live Activity width. Apply Japanese line-break rules (no punctuation at line start).
-- "Previous" returns to the exact earlier start. Keep a history stack.
-- Images become their own step; "image" shows the nearest one in the chapter, disabled if none.
+- Build three rows from the selected chapter's sanitized text blocks. Use the same whitespace normalization and grapheme coordinates as `position.js`. Ruby annotations and image markup do not contribute text. Use a conservative line width and hang closing Japanese punctuation with the preceding text when possible.
+- Position version 2 keeps the current text anchor and Previous/Next history in one atomic record with the usual previous-file backup. Version 1 remains readable. An ordinary in-app move starts a new history at its saved anchor.
+- A lock screen turn checks the session book and deadline and reads, calculates and commits inside one store call. A successful turn invalidates the reader's old owner. The reader refreshes when the app becomes active and when the app process handles a turn.
 
 ## Lock screen plumbing
-- Both M0 buttons use the same change operation. The Live Activity button invokes a `LiveActivityIntent` in the app process, where it can read and write the persisted sample even if the app UI is closed.
-- The WidgetKit extension displays the sample from ActivityKit `ContentState`. Keep the payload well under 4 KB. M0 has no configurable widget or App Group capability.
-- Set `NSSupportsLiveActivities`. A stale date marks content as stale. End an activity explicitly when the app can run.
-- For M3, downscale Live Activity images to fit the presentation before use.
+- The Live Activity uses app-process `LiveActivityIntent` actions with the ActivityKit session ID. The saved book is checked again in the store after migration. The existing serial queue takes each delivered action through the store and ActivityKit update.
+- The extension displays ActivityKit content. When an update fails, retain the previous lines and send a short status. Keep the combined static and dynamic payload under 4 KB. Preserve `NSSupportsLiveActivities`.
+- The deadline is the activity's stale date. The stale presentation shows that the session finished. The next app or intent run explicitly ends the activity.
+- Stage 3 starts only with owner approval. First test App Group access after iLoader signing. Image display or the in-app image fallback depends on that physical result.
 
 ## CI
 - Runner: macOS with a pinned Xcode. Generate the project with XcodeGen, build the device app without a paid certificate, ad-hoc sign both bundles, package and upload the re-signable IPA, and run the simulator tests.

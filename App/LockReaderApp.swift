@@ -4,19 +4,16 @@ import UniformTypeIdentifiers
 @main
 struct LockReaderApp: App {
     var body: some Scene {
-        WindowGroup { SpikeView() }
+        WindowGroup { LibraryView() }
     }
 }
 
-private struct SpikeView: View {
+private struct LibraryView: View {
     @Environment(\.scenePhase) private var scenePhase
-    @AppStorage(SampleText.defaultsKey) private var storedSample = SampleText.first.rawValue
     @StateObject private var reader = ReaderController()
-    @State private var activityStatus = ""
     @State private var choosingFile = false
     @State private var reading = false
-
-    private var sample: SampleText { SampleText(rawValue: storedSample) ?? .first }
+    @State private var sessionControls = false
 
     var body: some View {
         NavigationStack {
@@ -29,21 +26,23 @@ private struct SpikeView: View {
                         Task { if await reader.select(id) { reading = true } }
                     }
                     if reader.busy { ProgressView("Opening EPUB…") }
-                    Divider()
-                    Text(sample.rawValue).accessibilityIdentifier("app-sample")
-                    Button("Change app text") { Task { await SampleSync.change() } }
-                        .buttonStyle(.borderedProminent)
-                    Button("Start Live Activity") {
-                        Task { activityStatus = await SampleSync.startActivity() }
-                    }
-                    if !activityStatus.isEmpty { Text(activityStatus) }
+                    Button("Lock Screen") { sessionControls = true }
                 }
                 .padding()
             }
             .navigationTitle("LockReader")
             .navigationDestination(isPresented: $reading) {
                 ReaderScreen(reader: reader)
+                    .toolbar {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button("Lock Screen", systemImage: "lock") { sessionControls = true }
+                                .labelStyle(.iconOnly)
+                        }
+                    }
             }
+        }
+        .sheet(isPresented: $sessionControls) {
+            ReadingSessionControls(reader: reader)
         }
         .fileImporter(isPresented: $choosingFile, allowedContentTypes: [.epub]) { result in
             switch result {
@@ -63,11 +62,17 @@ private struct SpikeView: View {
         }
         .task {
             if await reader.restore() { reading = true }
-            await SampleSync.refreshActivity()
+            await ReadingActivityCoordinator.refresh()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: ReadingActivityCoordinator.positionChanged)) { _ in
+            Task { await reader.refreshAfterLockScreen() }
         }
         .onChange(of: scenePhase, initial: true) {
             if scenePhase == .active {
-                Task { await SampleSync.refreshActivity() }
+                Task {
+                    await reader.refreshAfterLockScreen()
+                    await ReadingActivityCoordinator.refresh()
+                }
             } else if scenePhase == .background {
                 reader.flushPosition()
             }

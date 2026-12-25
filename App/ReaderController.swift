@@ -30,6 +30,8 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
     private var loadingNavigation: WKNavigation?
     private let chapterHTML: (ReaderBook.Chapter) -> String?
     private var restored = false
+    private var refreshingLockPosition = false
+    private var lockRefreshPending = false
 
     init(
         directory: URL? = nil, resources: Bundle = .main,
@@ -117,7 +119,7 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
 
     private func load(_ id: String) async throws {
         install(try await store.openSession(id))
-        await SampleSync.refreshActivity(store: store)
+        await ReadingActivityCoordinator.refresh(store: store)
     }
 
     private func install(_ session: ReadingSession) {
@@ -143,11 +145,11 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
                 ready = false
             }
             library = try await store.library()
-            await SampleSync.refreshActivity(store: store)
+            await ReadingActivityCoordinator.refresh(store: store)
         } catch {
             show(error)
             if let entries = try? await store.library() { library = entries }
-            await SampleSync.refreshActivity(store: store)
+            await ReadingActivityCoordinator.refresh(store: store)
         }
     }
 
@@ -236,18 +238,56 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
         await layout(next)
     }
 
+    var lockSessionMinutes: Int { settings.lockSessionMinutes ?? 15 }
+
+    func setLockSessionMinutes(_ minutes: Int) async {
+        guard (1...480).contains(minutes), !busy else { return }
+        busy = true
+        defer { busy = false }
+        var next = settings
+        next.lockSessionMinutes = minutes
+        do {
+            try await store.saveSettings(next)
+            settings = next
+        } catch { show(error) }
+    }
+
+    func refreshAfterLockScreen() async {
+        lockRefreshPending = true
+        guard !refreshingLockPosition else { return }
+        refreshingLockPosition = true
+        defer { refreshingLockPosition = false }
+        while lockRefreshPending {
+            lockRefreshPending = false
+            guard let id = book?.id, let owner = sessionOwner else { continue }
+            do {
+                let session = try await store.refreshReaderSession(bookID: id, owner: owner)
+                guard let session, book?.id == id, sessionOwner == owner else { continue }
+                let displayingReader = ready || loadingNavigation != nil || canRetry
+                install(session)
+                if displayingReader { prepareWebView() }
+            } catch {
+                if book?.id == id, sessionOwner == owner { show(error) }
+            }
+        }
+    }
+
     func layout(_ next: ReaderSettings) async {
         guard ready, !busy else { return }
         busy = true
         defer { busy = false }
+        let request = revision
         do {
             _ = try await webView.callAsyncJavaScript(
                 "return await LockReader.layout(options)",
                 arguments: ["options": styleOptions(next)], in: nil, contentWorld: .page
             )
+            guard revision == request else { return }
             settings = next
             try await store.saveSettings(next)
+            await ReadingActivityCoordinator.refresh(store: store)
         } catch {
+            guard revision == request else { return }
             show(error)
             if settings != next { loadFailed("Could not update the layout. Try again.") }
         }
@@ -262,11 +302,12 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
         guard ready, !busy else { return false }
         busy = true
         defer { busy = false }
+        let request = revision
         do {
             _ = try await webView.callAsyncJavaScript(source, arguments: arguments, in: nil, contentWorld: .page)
-            return true
+            return revision == request
         } catch {
-            if ready { loadFailed("Could not display this page. Try again.") }
+            if revision == request, ready { loadFailed("Could not display this page. Try again.") }
             return false
         }
     }
@@ -283,7 +324,11 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
     }
 
     private func save(_ position: ReadingPosition, order: UInt64, owner: UUID) async {
-        do { try await store.save(position, sequence: order, owner: owner) }
+        do {
+            if try await store.save(position, sequence: order, owner: owner) {
+                await ReadingActivityCoordinator.refresh(store: store)
+            }
+        }
         catch {
             if book?.id == position.bookID { show(error) }
         }
@@ -299,7 +344,7 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
             guard revision == request, let html = chapterHTML(chapter) else { return (nil, "Chapter unavailable") }
             return (html, nil)
         } catch {
-            if revision == request { await SampleSync.refreshActivity(store: store) }
+            if revision == request { await ReadingActivityCoordinator.refresh(store: store) }
             return (nil, "Chapter unavailable")
         }
     }
