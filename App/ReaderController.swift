@@ -168,6 +168,11 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
             return (html, nil)
         }
         if message.name == "reader", let body = message.body as? [String: Any],
+           body["type"] as? String == "pageFailure" {
+            if ready { loadFailed("Could not display this page. Try again.") }
+            return (true, nil)
+        }
+        if message.name == "reader", let body = message.body as? [String: Any],
            body["type"] as? String == "page", let page = body["page"] as? Int,
            let total = body["total"] as? Int, page > 0, total >= page {
             pageNumber = page
@@ -265,8 +270,14 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
             throw EPUBError.invalid
         }
         // Adapt the standalone ES module for an inline script and prohibit scripts in book frames.
-        let foliate = raw.replacingOccurrences(of: "export class Paginator", with: "class Paginator")
+        var foliate = raw.replacingOccurrences(of: "export class Paginator", with: "class Paginator")
             .replacingOccurrences(of: "allow-same-origin allow-scripts", with: "allow-same-origin")
+        // This pinned adapter supplies its own touch routing. Foliate's default
+        // pointer-selection handler can turn the page as selection handles move.
+        guard let input = foliate.range(of: "        const opts = { passive: false }"),
+              let end = foliate.range(of: "        this.#mediaQueryListener =", range: input.upperBound..<foliate.endIndex)
+        else { throw EPUBError.invalid }
+        foliate.removeSubrange(input.lowerBound..<end.lowerBound)
         let position = try script("position", in: "ReaderWeb")
         let reader = try script("reader", in: "ReaderWeb")
         let nonce = UUID().uuidString

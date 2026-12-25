@@ -154,7 +154,7 @@ final class ReaderWebTests: XCTestCase {
     }
 
     @MainActor
-    func testEveryFontStepUpdatesParagraphsAndKeepsTheVisibleAnchor() async throws {
+    func testFontSizeStepsUpdateParagraphsAndKeepTheVisibleAnchor() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let reader = ReaderController(directory: directory)
@@ -173,7 +173,19 @@ final class ReaderWebTests: XCTestCase {
             for size in sizes {
                 await reader.layout(vertical: vertical, fontSize: size)
                 let result = try await reader.webView.callAsyncJavaScript(
-                    "return LockReader.paragraphMetrics()", arguments: [:], in: nil, contentWorld: .page
+                    """
+                    const doc = document.querySelector("foliate-paginator").getContents()[0].doc;
+                    const vertical = doc.defaultView.getComputedStyle(doc.body).writingMode === "vertical-rl";
+                    const paragraphs = doc.querySelectorAll('[data-block="4"], [data-block="16"], [data-block="29"]');
+                    return Array.from(paragraphs, paragraph => {
+                        const range = doc.createRange();
+                        range.setStart(paragraph.firstChild, 0);
+                        range.setEnd(paragraph.firstChild, 2);
+                        const rect = range.getBoundingClientRect();
+                        return [parseFloat(doc.defaultView.getComputedStyle(paragraph).fontSize),
+                                (vertical ? rect.height : rect.width) / 2];
+                    });
+                    """, arguments: [:], in: nil, contentWorld: .page
                 )
                 let metrics = try XCTUnwrap(result as? [[Double]])
                 XCTAssertEqual(metrics.count, 3)
@@ -182,9 +194,77 @@ final class ReaderWebTests: XCTestCase {
                     XCTAssertEqual(metric[1], Double(size), accuracy: 1, "Rendered glyph advance at \(size), vertical=\(vertical)")
                 }
                 let glyph = try await visibleCharacter(reader, location)
-                XCTAssertEqual(glyph, "?", "Saved glyph at \(size), vertical=\(vertical)")
+                XCTAssertEqual(glyph, "\u{6BB5}", "Saved glyph at \(size), vertical=\(vertical)")
             }
         }
+    }
+
+    @MainActor
+    func testCopyExcludesRubyAndSelectionSuppressesSwipe() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let reader = ReaderController(directory: directory)
+        let window = try show(reader)
+        defer { window.isHidden = true }
+        let opened = await reader.open(try EPUBTests.fixture("Reader-Review"))
+        XCTAssertTrue(opened)
+        reader.prepareWebView()
+        try await waitFor { reader.ready }
+
+        let initialPage = try XCTUnwrap(reader.pageNumber)
+        let copied = try await reader.webView.callAsyncJavaScript(
+            """
+            const doc = document.querySelector("foliate-paginator").getContents()[0].doc;
+            const ruby = doc.querySelector("ruby");
+            const range = doc.createRange();
+            range.selectNodeContents(ruby);
+            const selection = doc.getSelection();
+            selection.removeAllRanges();
+            selection.addRange(range);
+            selection.extend(ruby.nextSibling, ruby.nextSibling.length);
+            const clipboard = new doc.defaultView.DataTransfer();
+            const event = new doc.defaultView.ClipboardEvent("copy", {
+                bubbles: true, cancelable: true, clipboardData: clipboard
+            });
+            ruby.dispatchEvent(event);
+            return [clipboard.getData("text/plain"), event.defaultPrevented,
+                    doc.defaultView.frameElement.sandbox.contains("allow-scripts")];
+            """, arguments: [:], in: nil, contentWorld: .page
+        )
+        let result = try XCTUnwrap(copied as? [Any])
+        XCTAssertEqual(result[0] as? String, "青空を見上げた。")
+        XCTAssertEqual(result[1] as? Bool, true)
+        XCTAssertEqual(result[2] as? Bool, false)
+
+        let retained = try await swipe(reader, clearSelection: false)
+        XCTAssertTrue(retained)
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertEqual(reader.pageNumber, initialPage)
+
+        let cleared = try await swipe(reader, clearSelection: true)
+        XCTAssertFalse(cleared)
+        try await waitFor { reader.pageNumber == initialPage + 1 }
+    }
+
+    @MainActor
+    private func swipe(_ reader: ReaderController, clearSelection: Bool) async throws -> Bool {
+        let result = try await reader.webView.callAsyncJavaScript(
+            """
+            const doc = document.querySelector("foliate-paginator").getContents()[0].doc;
+            if (clearSelection) doc.getSelection().removeAllRanges();
+            function touch(type, x) {
+                const event = new doc.defaultView.Event(type, { bubbles: true, cancelable: true });
+                const point = { identifier: 1, clientX: x, clientY: 200 };
+                Object.defineProperties(event, { touches: { value: type === "touchstart" ? [point] : [] },
+                                                 changedTouches: { value: [point] } });
+                doc.body.dispatchEvent(event);
+            }
+            touch("touchstart", 130);
+            touch("touchend", 210);
+            return !doc.getSelection().isCollapsed;
+            """, arguments: ["clearSelection": clearSelection], in: nil, contentWorld: .page
+        )
+        return try XCTUnwrap(result as? Bool)
     }
 
     @MainActor
@@ -196,7 +276,7 @@ final class ReaderWebTests: XCTestCase {
         window.rootViewController = host
         host.view.addSubview(reader.webView)
         reader.webView.frame = window.bounds
-        window.isHidden = false
+        window.makeKeyAndVisible()
         return window
     }
 

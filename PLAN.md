@@ -39,6 +39,8 @@ Accept: installs on the phone; changes from either button appear in the app and 
 **M1 Reader engine (gate).** Open one Japanese EPUB, paged, vertical and horizontal.
 Accept: ruby, images and chapter jumps are correct; position survives relaunch and font change; page turns feel instant on the phone. Test a small and a large book.
 
+The reader applies every text-size step from 14 to 36 immediately in either direction and keeps the reading anchor visible. Long-press selection supports native handles and Copy without furigana. Selection stays on the page, and horizontal swipes still turn pages when text is unselected.
+
 **M2 Library.** Import, covers, delete, TOC, search, bookmarks, settings.
 Accept: bad, DRM-protected, huge and duplicate files give a clear message and never crash.
 

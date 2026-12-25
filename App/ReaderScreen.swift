@@ -8,18 +8,13 @@ struct ReaderScreen: View {
         VStack(spacing: 0) {
             ReaderWebView(view: reader.webView)
                 .overlay {
-                    if reader.ready {
-                        GeometryReader { geometry in
-                            Color.clear
-                                .contentShape(Rectangle())
-                                .gesture(turnGesture(width: geometry.size.width))
+                    if !reader.ready {
+                        if reader.canRetry {
+                            Button("Retry chapter", action: reader.prepareWebView)
+                                .buttonStyle(.borderedProminent)
+                        } else {
+                            ProgressView("Opening chapter...")
                         }
-                        .accessibilityHidden(true)
-                    } else if reader.canRetry {
-                        Button("Retry chapter", action: reader.prepareWebView)
-                            .buttonStyle(.borderedProminent)
-                    } else {
-                        ProgressView("Opening chapter…")
                     }
                 }
             Divider()
@@ -70,25 +65,6 @@ struct ReaderScreen: View {
         }
         .task { reader.prepareWebView() }
         .onDisappear { reader.flushPosition() }
-    }
-
-    private func turnGesture(width: CGFloat) -> some Gesture {
-        DragGesture(minimumDistance: 20)
-            .exclusively(before: SpatialTapGesture())
-            .onEnded { event in
-                let forward: Bool
-                switch event {
-                case .first(let drag):
-                    let x = drag.translation.width
-                    guard abs(x) >= 32, abs(x) > abs(drag.translation.height) else { return }
-                    forward = reader.vertical ? x > 0 : x < 0
-                case .second(let tap):
-                    let fraction = tap.location.x / max(width, 1)
-                    guard fraction < 0.33 || fraction > 0.67 else { return }
-                    forward = reader.vertical ? fraction < 0.33 : fraction > 0.67
-                }
-                Task { await reader.move(forward: forward) }
-            }
     }
 
     private func page(_ title: String, forward: Bool) -> some View {
