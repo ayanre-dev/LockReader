@@ -167,6 +167,19 @@
             );
             return visible ? first.toString() || null : null;
         },
+        paragraphMetrics() {
+            const doc = paginator.getContents()[0].doc;
+            const vertical = doc.defaultView.getComputedStyle(doc.body).writingMode === "vertical-rl";
+            const paragraphs = Array.from(doc.querySelectorAll("p")).filter(p => p.firstChild?.data?.startsWith("??"));
+            return [paragraphs[0], paragraphs[12], paragraphs[25]].map(paragraph => {
+                const range = doc.createRange();
+                range.setStart(paragraph.firstChild, 0);
+                range.setEnd(paragraph.firstChild, 2);
+                const rect = range.getBoundingClientRect();
+                return [parseFloat(doc.defaultView.getComputedStyle(paragraph).fontSize),
+                        (vertical ? rect.height : rect.width) / 2];
+            });
+        },
         inspect() {
             const doc = paginator?.getContents()[0]?.doc;
             return {
