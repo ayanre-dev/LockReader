@@ -18,15 +18,22 @@ final class LibraryTests: XCTestCase {
 
     func testLargeIllustratedBookStoresMediaSeparatelyAndIsolatesCorruptChapter() async throws {
         let fixture = try EPUBTests.fixture("M2-Illustrated")
+        var start = ProcessInfo.processInfo.systemUptime
         let original = try EPUB.importBook(fixture)
+        let parseTime = ProcessInfo.processInfo.systemUptime - start
         XCTAssertGreaterThan(original.original.count, 2_000_000)
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
         let store = ReadingStore(directory: dir)
+        start = ProcessInfo.processInfo.systemUptime
         try await store.saveBook(original.book, original: original.original)
+        let saveTime = ProcessInfo.processInfo.systemUptime - start
         let small = try EPUB.open(EPUBTests.fixture("Japanese-Small"))
         try await store.saveBook(small)
+        start = ProcessInfo.processInfo.systemUptime
         let entries = try await store.library()
+        let libraryTime = ProcessInfo.processInfo.systemUptime - start
+        print(String(format: "EPUB_STORAGE_TIMING parse=%.3fs save=%.3fs shelf=%.3fs", parseTime, saveTime, libraryTime))
         let large = try XCTUnwrap(entries.first { $0.id == original.book.id })
         let cover = try XCTUnwrap(large.coverURL)
         let generation = cover.deletingLastPathComponent()

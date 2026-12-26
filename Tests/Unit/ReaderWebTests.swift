@@ -6,6 +6,56 @@ import XCTest
 
 final class ReaderWebTests: XCTestCase {
     @MainActor
+    func testIllustratedEPUBLoadTimings() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let fixture = try EPUBTests.fixture("M2-Illustrated")
+        let reader = ReaderController(directory: directory)
+        var start = ProcessInfo.processInfo.systemUptime
+        let imported = await reader.open(fixture)
+        let importTime = ProcessInfo.processInfo.systemUptime - start
+        XCTAssertTrue(imported)
+        let book = try XCTUnwrap(reader.book)
+        let last = try XCTUnwrap(book.chapters.last)
+        XCTAssertEqual(book.chapters.count, 64)
+        let window = try show(reader)
+        defer { window.isHidden = true }
+
+        start = ProcessInfo.processInfo.systemUptime
+        let selected = await reader.select(book.id)
+        XCTAssertTrue(selected)
+        reader.prepareWebView()
+        try await waitFor { reader.ready }
+        let bookTime = ProcessInfo.processInfo.systemUptime - start
+        let firstPage = try await inspect(reader)
+        XCTAssertEqual(firstPage["imageLoaded"] as? Bool, true)
+
+        start = ProcessInfo.processInfo.systemUptime
+        await reader.jump(to: last.id)
+        let chapterTime = ProcessInfo.processInfo.systemUptime - start
+        let lastPage = try await inspect(reader)
+        XCTAssertEqual((lastPage["position"] as? [String: Any])?["chapterID"] as? String, last.id)
+        XCTAssertEqual(lastPage["imageLoaded"] as? Bool, true)
+        await reader.saveCurrentPosition()
+        window.isHidden = true
+
+        start = ProcessInfo.processInfo.systemUptime
+        let reopened = ReaderController(directory: directory)
+        let resumed = await reopened.restore()
+        XCTAssertTrue(resumed)
+        let restoredWindow = try show(reopened)
+        defer { restoredWindow.isHidden = true }
+        reopened.prepareWebView()
+        try await waitFor { reopened.ready }
+        let restoreTime = ProcessInfo.processInfo.systemUptime - start
+        let restored = try await inspect(reopened)
+        XCTAssertEqual((restored["position"] as? [String: Any])?["chapterID"] as? String, last.id)
+        XCTAssertEqual(restored["imageLoaded"] as? Bool, true)
+        print(String(format: "EPUB_TIMING import=%.3fs book=%.3fs chapter=%.3fs restore=%.3fs",
+                     importTime, bookTime, chapterTime, restoreTime))
+    }
+
+    @MainActor
     func testFoliateOnIOSPagesVerticallyAndRestoresAnchorAfterReflow() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

@@ -1,9 +1,13 @@
+import Foundation
 import XCTest
 
 final class ReadingSessionUITests: XCTestCase {
     func testLiveActivityControlsAndDurationPersistence() {
         let app = XCUIApplication()
+        let started = ProcessInfo.processInfo.systemUptime
         app.launch()
+        XCTAssertTrue(app.buttons["Open EPUB"].waitForExistence(timeout: 5))
+        print(String(format: "EPUB_UI_TIMING launchToLibrary=%.3fs", ProcessInfo.processInfo.systemUptime - started))
 
         app.buttons["Lock Screen"].tap()
         let minutes = app.descendants(matching: .any).matching(identifier: "lock-session-length").firstMatch
