@@ -1,4 +1,5 @@
 import ActivityKit
+import Foundation
 import SwiftUI
 import WidgetKit
 
@@ -35,16 +36,24 @@ struct LockReaderLiveActivity: Widget {
 
     private func lines(_ context: ActivityViewContext<ReadingActivity>) -> some View {
         VStack(alignment: .leading, spacing: 1) {
-            Text(verbatim: context.state.title).font(.caption.weight(.semibold)).lineLimit(1)
+            Text(verbatim: context.state.title)
+                .font(.system(size: 12, weight: .semibold))
+                .lineLimit(1)
+                .frame(height: 15)
             ForEach(Array(context.state.lines.enumerated()), id: \.offset) { row in
                 Text(verbatim: row.element.isEmpty ? "\u{00a0}" : row.element)
                     .font(readingFont(context.state.font))
                     .lineLimit(1)
                     .minimumScaleFactor(0.4)
+                    .frame(height: 20)
                     .accessibilityHidden(row.element.isEmpty)
             }
             if let message = finished(context) ? ReadingActivity.Status.finished.message : context.state.status.message {
-                Text(message).font(.caption)
+                Text(message)
+                    .font(.system(size: 11))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .frame(height: 14)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -53,7 +62,8 @@ struct LockReaderLiveActivity: Widget {
     private func controls(_ context: ActivityViewContext<ReadingActivity>) -> some View {
         let session = context.attributes.sessionID
         let canTurn = !finished(context) && context.state.status.canTurn
-        return HStack(spacing: 14) {
+        let deadline = context.attributes.deadline
+        return HStack(spacing: 8) {
             Button(intent: MoveReadingIntent(sessionID: session, forward: false)) {
                 Text("Previous").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
             }
@@ -62,18 +72,22 @@ struct LockReaderLiveActivity: Widget {
                 Text("Next").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
             }
             .disabled(!canTurn || !context.state.hasNext)
-            Spacer()
+            Spacer(minLength: 0)
+            Text(timerInterval: min(Date(), deadline)...deadline, pauseTime: deadline, countsDown: true)
+                .font(.system(size: 13, weight: .medium).monospacedDigit())
+                .lineLimit(1)
+                .multilineTextAlignment(.trailing)
+                .frame(width: 62, alignment: .trailing)
             Button(intent: EndReadingIntent(sessionID: session)) {
                 Text("End").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
             }
         }
-        .font(.subheadline.weight(.medium))
+        .font(.system(size: 14, weight: .medium))
         .buttonStyle(.plain)
-        .padding(.vertical, 2)
     }
 
     private func finished(_ context: ActivityViewContext<ReadingActivity>) -> Bool {
-        context.isStale || context.state.status == .finished
+        context.isStale || Date() >= context.attributes.deadline || context.state.status == .finished
     }
 
     private func readingFont(_ choice: String) -> Font {

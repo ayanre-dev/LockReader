@@ -37,7 +37,7 @@ Based on a third-party summary of its reader (deepwiki.com/KolbyML/Manatan), not
 ## Lock screen plumbing
 - The Live Activity uses app-process `LiveActivityIntent` actions with the ActivityKit session ID. The saved book is checked again in the store after migration. The existing serial queue takes each delivered action through the store and ActivityKit update.
 - The extension displays ActivityKit content. When an update fails, retain the previous lines and send a short status. Keep the combined static and dynamic payload under 4 KB. Preserve `NSSupportsLiveActivities`.
-- The deadline is the activity's stale date. The stale presentation shows that the session finished. The next app or intent run explicitly ends the activity.
+- The deadline is both the activity's stale date and the pause point for SwiftUI's control-row countdown. The countdown can reach zero while the app is suspended. The next app or intent run explicitly ends an expired activity. Starting again replaces the old activity with a new deadline at the same saved position.
 - Stage 3 starts only with owner approval. First test App Group access after iLoader signing. Image display or the in-app image fallback depends on that physical result.
 
 ## CI

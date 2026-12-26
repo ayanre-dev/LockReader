@@ -3,7 +3,36 @@ import Foundation
 import ReaderCore
 
 struct ReadingActivityRequest {
+    enum StartError: LocalizedError {
+        case duration, payload
+
+        var errorDescription: String? {
+            switch self {
+            case .duration: "Choose a session length."
+            case .payload: "This page is too large for the Lock Screen."
+            }
+        }
+    }
+
     let attributes: ReadingActivity
+
+    @MainActor
+    static func replace(
+        minutes: Int, store: ReadingStore, now: () -> Date = { Date() },
+        endCurrent: () async -> Void,
+        request: (ReadingActivity, ReadingActivity.ContentState) throws -> Void
+    ) async throws {
+        guard (1...480).contains(minutes) else { throw StartError.duration }
+        let page = try await store.lockPage()
+        let state = content(page)
+        let attributes = ReadingActivity(
+            sessionID: UUID().uuidString, bookID: page.position.bookID,
+            deadline: now().addingTimeInterval(TimeInterval(minutes * 60))
+        )
+        guard Self(attributes: attributes).fits(state) else { throw StartError.payload }
+        await endCurrent()
+        try request(attributes, state)
+    }
 
     func turn(forward: Bool, store: ReadingStore) async throws -> ReadingActivity.ContentState {
         let page = try await store.moveOnLockScreen(
@@ -58,30 +87,26 @@ enum ReadingActivityCoordinator {
         await queue.run {
             await dismissLegacy()
             let existing = await current()
-            guard (1...480).contains(minutes) else { return "Choose a session length." }
             guard ActivityAuthorizationInfo().areActivitiesEnabled else { return "Live Activities are disabled." }
             do {
-                let page = try await store.lockPage()
-                if let existing, existing.attributes.bookID == page.position.bookID,
-                   Date() < existing.attributes.deadline {
-                    await update(existing, state: ReadingActivityRequest.content(page))
-                    return "Reading session is running."
-                }
-                let attributes = ReadingActivity(
-                    sessionID: UUID().uuidString, bookID: page.position.bookID,
-                    deadline: Date().addingTimeInterval(TimeInterval(minutes * 60))
+                try await ReadingActivityRequest.replace(
+                    minutes: minutes, store: store,
+                    endCurrent: {
+                        if let existing {
+                            await finish(existing, status: Date() >= existing.attributes.deadline ? .finished : .ended)
+                        }
+                    },
+                    request: { attributes, state in
+                        let activity = try Activity.request(
+                            attributes: attributes, content: content(state, attributes: attributes), pushType: nil
+                        )
+                        requestedActivity = activity
+                        lastSent[activity.id] = state
+                    }
                 )
-                let state = ReadingActivityRequest.content(page)
-                guard ReadingActivityRequest(attributes: attributes).fits(state) else {
-                    return "This page is too large for the Lock Screen."
-                }
-                if let existing { await finish(existing, status: .ended) }
-                let activity = try Activity.request(
-                    attributes: attributes, content: content(state, attributes: attributes), pushType: nil
-                )
-                requestedActivity = activity
-                lastSent[activity.id] = state
                 return "Reading session started."
+            } catch let error as ReadingActivityRequest.StartError {
+                return error.errorDescription ?? "Could not start reading."
             } catch let error as LockReadingError {
                 if let existing { await show(error, in: existing) }
                 return error.errorDescription ?? "Could not start reading."
@@ -135,7 +160,10 @@ enum ReadingActivityCoordinator {
     }
 
     static func retireLegacy() async {
-        await queue.run { await dismissLegacy() }
+        await queue.run {
+            await dismissLegacy()
+            _ = await current()
+        }
     }
 
     private static func dismissLegacy() async {

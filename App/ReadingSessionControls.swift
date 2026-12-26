@@ -29,7 +29,6 @@ struct ReadingSessionControls: View {
                 Button("Start Live Activity") {
                     updating = true
                     Task {
-                        await reader.saveCurrentPosition()
                         status = await ReadingActivityCoordinator.start(minutes: reader.lockSessionMinutes)
                         updating = false
                     }

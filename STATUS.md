@@ -85,7 +85,11 @@ Commit `0aae3db` passed the IPA build, 31 unit tests and one simulator UI test. 
 2. Check all three rows with Japanese, English, ruby and emoji. Change the app's font to Mincho, Gothic and Rounded and compare the Lock Screen result. Page across punctuation and check for repeated or missing text.
 3. Swipe LockReader away, authenticate, and try Next and Previous from the Lock Screen without opening the app. Do rapid turns, reverse them, and compare the same starting sentence. Reopen the app and confirm it lands where you left off on the Lock Screen.
 4. With a session running, switch to another book, or delete the session's book using a test copy. Check that the old buttons leave the other book's position alone.
-5. End the session from the app and the Lock Screen. Start a one-minute session, let it expire, and check that it says finished and ends when LockReader next runs.
+5. End the session from the app and the Lock Screen. Start a one-minute session and watch the control-row countdown reach `0:00`. Tap Next after zero and confirm the activity ends at the same reading position. Repeat by reopening the app after expiry. Start a longer session and press Start again with one minute selected. Check that one activity remains, the countdown reflects one minute, and the book stays in place.
+
+### M3 Stage 2 countdown follow-up
+
+The control row uses SwiftUI's system timer with the session deadline as the pause time so the countdown can reach `0:00` while the app is suspended. The regular finished message can appear when the presentation is refreshed. The app or an activity action ends expired sessions without advancing. Pressing Start again ends the previous activity and requests a new one with the chosen duration at the same reading position. The Lock Screen layout budgets 159 points with a status message. Physical countdown rendering and replacement timing remain phone checks. [Apple timer documentation](https://developer.apple.com/documentation/widgetkit/displaying-dynamic-dates) · [Apple Live Activity layout documentation](https://developer.apple.com/documentation/activitykit/displaying-live-data-with-live-activities)
 
 ## M0 verification
 
