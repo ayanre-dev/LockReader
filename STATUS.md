@@ -75,7 +75,9 @@ Physical iPhone checks remain open. Text wrapping uses a conservative width esti
 
 ### M3 Previous history cap
 
-The position record and its backup retain at most 500 Previous anchors on a successful position write. Going farther back recalculates chapter pages from their text, preserving the original in-app starting offset and continuing across chapter boundaries. Existing position records are read in place and shortened on the next successful write. The regression test advances and reverses 1,005 turns across chapters, reopens an oversized existing save, and compares every returned line and anchor. CI is in progress.
+The position record and its backup retain at most 500 Previous anchors on a successful position write. Going farther back recalculates chapter pages from their text, preserving the original in-app starting offset and continuing across chapter boundaries. Existing position records are read in place and shortened on the next successful write.
+
+Commit `0aae3db` passed the IPA build, 31 unit tests and one simulator UI test. The regression test advances and reverses 1,005 turns across chapters, reopens an oversized existing save, and compares every returned line and anchor. The initial run stopped on a Swift diagnostic in the test helper. The helper was split into separate file-read and decode statements for the passing run. The existing M3 iPhone checks remain open. [Green CI](https://github.com/ayanre-dev/LockReader/actions/runs/51923872282) · [IPA](https://github.com/ayanre-dev/LockReader/actions/runs/51923872282/artifacts/17902013369)
 
 ### M3 Stage 2 phone checklist
 
