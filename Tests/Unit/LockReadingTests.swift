@@ -90,16 +90,8 @@ final class LockReadingTests: XCTestCase {
         XCTAssertGreaterThan(Set(expected.prefix(505).map(\.position.chapterID)).count, 2)
 
         let bookFolder = dir.appendingPathComponent("Books/\(book.id)")
-        struct Saved: Decodable {
-            struct History: Decodable { let past: [ReadingPosition] }
-            let history: History
-        }
-        func savedCount(_ name: String) throws -> Int {
-            try JSONDecoder().decode(Saved.self, from: Data(contentsOf: bookFolder.appendingPathComponent(name)))
-                .history.past.count
-        }
-        XCTAssertEqual(try savedCount("position.json"), 500)
-        XCTAssertEqual(try savedCount("position.previous.json"), 500)
+        XCTAssertEqual(try savedPastCount(in: bookFolder.appendingPathComponent("position.json")), 500)
+        XCTAssertEqual(try savedPastCount(in: bookFolder.appendingPathComponent("position.previous.json")), 500)
 
         // Simulate a pre-cap M3 save with a short page before the original in-app anchor.
         struct Legacy: Encodable {
@@ -118,8 +110,8 @@ final class LockReadingTests: XCTestCase {
         let firstBack = try await reopened.moveOnLockScreen(.previous, bookID: book.id, deadline: .distantFuture)
         XCTAssertEqual(firstBack.position, expected.dropLast().last?.position)
         XCTAssertEqual(firstBack.lines, expected.dropLast().last?.lines)
-        XCTAssertEqual(try savedCount("position.json"), 500)
-        XCTAssertEqual(try savedCount("position.previous.json"), 500)
+        XCTAssertEqual(try savedPastCount(in: bookFolder.appendingPathComponent("position.json")), 500)
+        XCTAssertEqual(try savedPastCount(in: bookFolder.appendingPathComponent("position.previous.json")), 500)
         for page in expected.dropLast(2).reversed() {
             let previous = try await reopened.moveOnLockScreen(.previous, bookID: book.id, deadline: .distantFuture)
             XCTAssertEqual(previous.position, page.position)
@@ -201,6 +193,17 @@ final class LockReadingTests: XCTestCase {
             let unchanged = await store.loadPosition(for: book)
             XCTAssertEqual(unchanged, initial.position)
         }
+    }
+
+    private struct SavedHistory: Decodable {
+        struct History: Decodable { let past: [ReadingPosition] }
+        let history: History
+    }
+
+    private func savedPastCount(in file: URL) throws -> Int {
+        let data = try Data(contentsOf: file)
+        let saved = try JSONDecoder().decode(SavedHistory.self, from: data)
+        return saved.history.past.count
     }
 
     private func generatedBook(id: String, length: Int = 45) -> ReaderBook {
