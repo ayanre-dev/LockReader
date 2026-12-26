@@ -121,7 +121,13 @@ Commit `b60c98e` passed device signing checks, 40 unit tests and one simulator U
 
 The old photo button was disabled by the current spine file's image flag. The new lookup searches outward from the saved position, including illustration-only pages, and prefers the earlier page on a tie. It skips a damaged asset when it can find a usable one. The photo action stays interactive even when dimmed so iOS can deliver the intent and show the no-image message. Existing activities rebuild image state from the saved position, with the same session deadline.
 
-The original split-spine EPUB fixture covers earlier-image ties and searching backwards from the last text page. Additional tests cover old activity payloads and manifests, corrupt-image fallback, a cache display failure and unchanged text and position. CI and the iPhone checks are pending.
+The original split-spine EPUB fixture reproduced the missing image on the old code. It covers earlier-image ties and searching backwards from the last text page. Additional tests cover old activity payloads and manifests, corrupt-image fallback, a cache display failure and unchanged text and position. The first fix run passed the spine lookup and exposed a mismatch in the upgrade test's expected rows. The test now checks the displayed sentence plus both blank rows. [Regression CI](https://github.com/ayanre-dev/LockReader/actions/runs/52000914716) · [First fix run](https://github.com/ayanre-dev/LockReader/actions/runs/52001295933)
+
+Commit `f75bce3` passed the device build, signing, 42 unit tests and one simulator UI test. The IPA archive was verified on Windows. The previous run hit `ReaderStateTimeout` in the existing Copy-and-swipe test. The rerun used the same commit, tests and timeouts. The owner reported that a phone check appeared to fail. The specific check and result are still unknown. [Green CI](https://github.com/ayanre-dev/LockReader/actions/runs/52005761341) · [IPA](https://github.com/ayanre-dev/LockReader/actions/runs/52005761341/artifacts/17933738424) · [Previous run](https://github.com/ayanre-dev/LockReader/actions/runs/52003526155)
+
+1. Install `LockReader-M3-SplitImages.ipa` over the current build in iLoader with the same Apple Account. If an existing activity survives signing, launch LockReader once and check that its deadline and reading position carry over.
+2. Import `Tests/Fixtures/M3-SplitChapter.epub`. Start a session at “川沿いを歩いた。” On the authenticated Lock Screen, the photo tap should show the earlier illustration. Toggle back and check the same sentence, then reopen the app and check the saved place.
+3. Repeat after swiping LockReader away. In a text-only book, tap the dimmed icon and check for “No image in this book”. Confirm the app stays closed through the photo taps and the control row fits.
 
 ## M0 verification
 
