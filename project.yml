@@ -26,6 +26,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: org.lockreader.spike
+        CODE_SIGN_ENTITLEMENTS: Signing/AppGroup.entitlements
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) LOCKREADER_APP"
     dependencies:
       - target: LockReaderWidget
@@ -46,6 +47,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: org.lockreader.spike.widget
+        CODE_SIGN_ENTITLEMENTS: Signing/AppGroup.entitlements
         APPLICATION_EXTENSION_API_ONLY: "YES"
     info:
       path: Config/Widget-Info.plist

@@ -147,6 +147,26 @@ enum ReadingActivityCoordinator {
         }
     }
 
+    static func checkAppGroup() async -> String {
+        await queue.run {
+            guard let activity = await current() else { return "Start a Live Activity first." }
+            let challenge = UUID()
+            let message: String
+            do {
+                try AppGroupProbe(surface: .app).write(challenge)
+                message = "Check file written. Look for the result on the Lock Screen."
+            } catch let failure as AppGroupProbe.Failure {
+                message = failure.errorDescription ?? "App Group: check failed."
+            } catch {
+                message = "App Group: check failed."
+            }
+            var state = lastSent[activity.id] ?? activity.content.state
+            state.appGroupChallenge = challenge
+            await update(activity, state: state)
+            return message
+        }
+    }
+
     static func end(sessionID: String? = nil) async -> String {
         await queue.run {
             await dismissLegacy()
@@ -225,6 +245,8 @@ enum ReadingActivityCoordinator {
         guard activity.activityState == .active || activity.activityState == .stale else { return }
         let request = ReadingActivityRequest(attributes: activity.attributes)
         var outgoing = state
+        outgoing.appGroupChallenge = outgoing.appGroupChallenge
+            ?? lastSent[activity.id]?.appGroupChallenge ?? activity.content.state.appGroupChallenge
         if !request.fits(outgoing) {
             outgoing = lastSent[activity.id] ?? activity.content.state
             outgoing.status = .unavailable

@@ -93,6 +93,18 @@ The control row uses SwiftUI's system timer with the session deadline as the pau
 
 Commit `b402645` passed the IPA build, 33 unit tests and one simulator UI test. The new tests cover replacing a running session with a one-minute deadline at the same saved position and rejecting expired turns in both directions. The IPA archive, bundle IDs and the timer symbol in the extension binary were verified on Windows. [Green CI](https://github.com/ayanre-dev/LockReader/actions/runs/51925457809) · [IPA](https://github.com/ayanre-dev/LockReader/actions/runs/51925457809/artifacts/17903710667)
 
+### M3 Stage 3 App Group check
+
+The unchanged Stage 2 baseline on `8b54c57` passed 33 unit tests and one simulator UI test. [Baseline CI](https://github.com/ayanre-dev/LockReader/actions/runs/51927146361)
+
+The first Stage 3 build adds **Check App Group** to Lock Screen settings. A successful app write is provisional. The Live Activity reports **App Group: shared** only after its extension reads the exact challenge from the group cache. The check resolves iLoader's re-signed identifier from the signed bundle IDs. Both bundles carry the requested entitlement in CI. The probe uses its own disposable cache file and leaves the library and position in their current storage.
+
+The device build and test suite are running. Physical iLoader-signed access is the checkpoint for choosing the image toggle or the in-app image fallback.
+
+1. Install the **M3 App Group** IPA over the existing install with the same Apple Account in iLoader. Keep the Live Activity extension if prompted.
+2. Open an EPUB, tap **Lock Screen**, and start a session for at least five minutes. Tap **Check App Group** and note the message in the app.
+3. Lock the phone and read the **App Group** result next to the book title. Send back both messages. If the activity itself is missing, say so.
+
 ## M0 verification
 
 Windows checks passed for the YAML configuration, Bash workflow syntax and original handoff documents.

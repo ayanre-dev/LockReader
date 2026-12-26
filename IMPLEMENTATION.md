@@ -39,9 +39,11 @@ Based on a third-party summary of its reader (deepwiki.com/KolbyML/Manatan), not
 - The extension displays ActivityKit content. When an update fails, retain the previous lines and send a short status. Keep the combined static and dynamic payload under 4 KB. Preserve `NSSupportsLiveActivities`.
 - The deadline is both the activity's stale date and the pause point for SwiftUI's control-row countdown. The countdown can reach zero while the app is suspended. The next app or intent run explicitly ends an expired activity. Starting again replaces the old activity with a new deadline at the same saved position.
 - Stage 3 starts only with owner approval. First test App Group access after iLoader signing. Image display or the in-app image fallback depends on that physical result.
+- The App Group check uses a disposable versioned marker in the group's cache. The app sends the expected challenge ID via ActivityKit and the extension must independently read a matching marker from disk. The probe tries the re-signed group first and the original entitlement second. iLoader derives the group from the re-signed app bundle ID and preserves the extension suffix. [iLoader signing source](https://github.com/nab138/isideload/blob/3ee31ce51ce703f3b128aae4a5021902ffd41d46/isideload/src/sideload/sideloader.rs)
 
 ## CI
 - Runner: macOS with a pinned Xcode. Generate the project with XcodeGen, build the device app without a paid certificate, ad-hoc sign both bundles, package and upload the re-signable IPA, and run the simulator tests.
+- The Stage 3 check IPA carries the App Group entitlement in both code signatures. CI inspects the signed entitlements before packaging. The final group and authorization depend on the iLoader-signed install.
 - No Apple ID or secrets in the repository.
 
 ## Sources

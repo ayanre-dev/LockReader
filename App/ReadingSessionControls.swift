@@ -42,6 +42,14 @@ struct ReadingSessionControls: View {
                     }
                 }
                 .disabled(updating)
+                Button("Check App Group") {
+                    updating = true
+                    Task {
+                        status = await ReadingActivityCoordinator.checkAppGroup()
+                        updating = false
+                    }
+                }
+                .disabled(updating)
                 if let status { Text(status) }
             }
             .navigationTitle("Lock Screen")

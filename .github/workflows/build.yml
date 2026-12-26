@@ -1,4 +1,4 @@
-name: LockReader M3 text
+name: LockReader M3 App Group check
 on: [push, pull_request, workflow_dispatch]
 
 permissions:
@@ -38,17 +38,31 @@ jobs:
           ditto "$build_dir/Build/Products/Release-iphoneos/LockReader.app" "$staging/Payload/LockReader.app"
           app="$staging/Payload/LockReader.app"
           activityExtension="$app/PlugIns/LockReaderWidget.appex"
+          entitlements="$PWD/Signing/AppGroup.entitlements"
           test -d "$activityExtension"
-          codesign --force --sign - "$activityExtension"
-          codesign --force --sign - "$app"
+          codesign --force --sign - --entitlements "$entitlements" --generate-entitlement-der "$activityExtension"
+          codesign --force --sign - --entitlements "$entitlements" --generate-entitlement-der "$app"
           codesign --verify --deep --strict "$app"
+          codesign --display --entitlements - --xml "$app" > "$staging/signed-app.plist"
+          codesign --display --entitlements - --xml "$activityExtension" > "$staging/signed-activity.plist"
+          python3 - "$staging/signed-app.plist" "$staging/signed-activity.plist" <<'PY'
+          import plistlib
+          import sys
+
+          for filename in sys.argv[1:]:
+              with open(filename, "rb") as signed:
+                  groups = plistlib.load(signed).get("com.apple.security.application-groups")
+              if groups != ["group.org.lockreader.spike"]:
+                  sys.exit(f"{filename}: unexpected signed App Groups: {groups}")
+              print(f"{filename}: signed App Group verified")
+          PY
           cd "$staging"
-          zip -qry "$RUNNER_TEMP/LockReader-M3-Text.ipa" Payload
+          zip -qry "$RUNNER_TEMP/LockReader-M3-AppGroup.ipa" Payload
       - name: Upload IPA
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: LockReader-M3-Text
-          path: ${{ runner.temp }}/LockReader-M3-Text.ipa
+          name: LockReader-M3-AppGroup
+          path: ${{ runner.temp }}/LockReader-M3-AppGroup.ipa
           if-no-files-found: error
       - name: Run simulator tests
         run: |

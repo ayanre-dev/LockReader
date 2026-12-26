@@ -36,10 +36,19 @@ struct LockReaderLiveActivity: Widget {
 
     private func lines(_ context: ActivityViewContext<ReadingActivity>) -> some View {
         VStack(alignment: .leading, spacing: 1) {
-            Text(verbatim: context.state.title)
-                .font(.system(size: 12, weight: .semibold))
-                .lineLimit(1)
-                .frame(height: 15)
+            HStack(spacing: 8) {
+                Text(verbatim: context.state.title)
+                    .font(.system(size: 12, weight: .semibold))
+                    .lineLimit(1)
+                if let challenge = context.state.appGroupChallenge {
+                    Spacer(minLength: 0)
+                    Text(AppGroupProbe(surface: .activity).check(challenge).message)
+                        .font(.system(size: 11))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+            }
+            .frame(height: 15)
             ForEach(Array(context.state.lines.enumerated()), id: \.offset) { row in
                 Text(verbatim: row.element.isEmpty ? "\u{00a0}" : row.element)
                     .font(readingFont(context.state.font))
