@@ -30,8 +30,16 @@ public struct LockReadingPage: Sendable {
 }
 
 struct LockReadingHistory: Codable {
+    static let maximumPast = 500
+
     var past: [ReadingPosition] = []
     var future: [ReadingPosition] = []
+    var replayOrigin: ReadingPosition?
+
+    mutating func capPast() {
+        let excess = past.count - Self.maximumPast
+        if excess > 0 { past.removeFirst(excess) }
+    }
 }
 
 struct LockChapterText {
@@ -105,13 +113,31 @@ struct LockChapterText {
     }
 
     func previous(before limit: ReadingPosition?) throws -> ReadingPosition? {
-        var cursor = first
-        var previous: ReadingPosition?
+        try previousStarts(before: limit, from: nil, keeping: 1).last
+    }
+
+    func previousStarts(
+        before limit: ReadingPosition?, from origin: ReadingPosition?, keeping capacity: Int
+    ) throws -> [ReadingPosition] {
+        guard capacity > 0 else { return [] }
+        let seed = origin.flatMap { candidate -> ReadingPosition? in
+            guard normalize(candidate) == candidate,
+                  limit.map({ Self.earlier(candidate, than: $0) }) ?? true else { return nil }
+            return candidate
+        }
+        var cursor = seed ?? first
+        var starts: [ReadingPosition] = []
+        var oldest = 0
         while let start = cursor, let page = try page(at: start, before: limit) {
-            previous = page.start
+            if starts.count < capacity {
+                starts.append(page.start)
+            } else {
+                starts[oldest] = page.start
+                oldest = (oldest + 1) % capacity
+            }
             cursor = page.next
         }
-        return previous
+        return Array(starts[oldest...]) + Array(starts[..<oldest])
     }
 
     private func position(block: Int, offset: Int) -> ReadingPosition {

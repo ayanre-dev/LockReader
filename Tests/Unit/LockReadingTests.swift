@@ -66,6 +66,72 @@ final class LockReadingTests: XCTestCase {
         }
     }
 
+    func testPreviousHistoryIsCappedAndReplaysOverAThousandTurnsAcrossChapters() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = ReadingStore(directory: dir)
+        let text = String(repeating: "日本語とEnglish、次の段落。", count: 190)
+        let chapters = (0..<25).map { index in
+            ReaderBook.Chapter(id: "chapter-\(index)", title: "Chapter \(index)",
+                               html: "<p data-block=\"0\">\(text)</p>", blockCount: 1)
+        }
+        let book = ReaderBook(id: String(repeating: "d", count: 64), title: "History",
+                              chapters: chapters, contents: nil, cover: nil)
+        try await store.saveBook(book)
+        let reader = try await store.openSession(book.id)
+        let start = ReadingPosition(bookID: book.id, chapterID: "chapter-0", blockIndex: 0, charOffset: 7)
+        try await store.save(start, sequence: 1, owner: reader.owner)
+        let first = try await store.moveOnLockScreen(.previous, bookID: book.id, deadline: .distantFuture)
+        _ = try await store.moveOnLockScreen(.next, bookID: book.id, deadline: .distantFuture)
+        var expected = [try await store.lockPage()]
+        for _ in 0..<1_005 {
+            expected.append(try await store.moveOnLockScreen(.next, bookID: book.id, deadline: .distantFuture))
+        }
+        XCTAssertGreaterThan(Set(expected.prefix(505).map(\.position.chapterID)).count, 2)
+
+        let bookFolder = dir.appendingPathComponent("Books/\(book.id)")
+        struct Saved: Decodable {
+            struct History: Decodable { let past: [ReadingPosition] }
+            let history: History
+        }
+        func savedCount(_ name: String) throws -> Int {
+            try JSONDecoder().decode(Saved.self, from: Data(contentsOf: bookFolder.appendingPathComponent(name)))
+                .history.past.count
+        }
+        XCTAssertEqual(try savedCount("position.json"), 500)
+        XCTAssertEqual(try savedCount("position.previous.json"), 500)
+
+        // Simulate a pre-cap M3 save with a short page before the original in-app anchor.
+        struct Legacy: Encodable {
+            struct History: Encodable {
+                let past: [ReadingPosition]
+                let future: [ReadingPosition] = []
+            }
+            let version = 2
+            let position: ReadingPosition
+            let history: History
+        }
+        let end = try XCTUnwrap(expected.last)
+        let legacy = Legacy(position: end.position, history: .init(past: [first.position] + expected.dropLast().map(\.position)))
+        try JSONEncoder().encode(legacy).write(to: bookFolder.appendingPathComponent("position.json"), options: .atomic)
+        let reopened = ReadingStore(directory: dir)
+        let firstBack = try await reopened.moveOnLockScreen(.previous, bookID: book.id, deadline: .distantFuture)
+        XCTAssertEqual(firstBack.position, expected.dropLast().last?.position)
+        XCTAssertEqual(firstBack.lines, expected.dropLast().last?.lines)
+        XCTAssertEqual(try savedCount("position.json"), 500)
+        XCTAssertEqual(try savedCount("position.previous.json"), 500)
+        for page in expected.dropLast(2).reversed() {
+            let previous = try await reopened.moveOnLockScreen(.previous, bookID: book.id, deadline: .distantFuture)
+            XCTAssertEqual(previous.position, page.position)
+            XCTAssertEqual(previous.lines, page.lines)
+        }
+        let restored = await reopened.loadPosition(for: book)
+        XCTAssertEqual(restored, start)
+        let backToFirst = try await reopened.moveOnLockScreen(.previous, bookID: book.id, deadline: .distantFuture)
+        XCTAssertEqual(backToFirst.position, first.position)
+        XCTAssertEqual(backToFirst.lines, first.lines)
+    }
+
     func testLockMoveRejectsStaleReaderExpiredBookSwitchAndDeletion() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }

@@ -431,22 +431,32 @@ public actor ReadingStore {
     public func save(_ position: ReadingPosition, sequence: UInt64, owner: UUID? = nil) throws -> Bool {
         if let owner, owners[position.bookID] != owner { return false }
         guard sequence > (lastSequence[position.bookID] ?? 0) else { return false }
-        let book = try manifest(position.bookID).book
+        let manifest = try manifest(position.bookID)
+        let book = manifest.book
         let current = try checkedPosition(for: book)
         if current == position {
             lastSequence[book.id] = sequence
             return false
         }
-        try writeProgress(PositionRecord(position: position), book: book)
+        try writeProgress(PositionRecord(position: position), in: manifest)
         lastSequence[book.id] = sequence
         return true
     }
 
-    private func writeProgress(_ record: PositionRecord, book: ReaderBook) throws {
+    private func writeProgress(_ record: PositionRecord, in manifest: Manifest) throws {
+        let book = manifest.book
         guard valid(record.position, in: book) else { throw LibraryError.damaged }
         let base = try folder(book.id)
         let primary = base.appendingPathComponent("position.json")
-        if let previous = positionRecord(primary, book: book) {
+        if var previous = progress(for: book) {
+            if var history = previous.history, history.past.count > LockReadingHistory.maximumPast {
+                if history.replayOrigin == nil {
+                    history.replayOrigin = record.history?.replayOrigin
+                        ?? replayOrigin(for: history, current: previous.position, in: manifest)
+                }
+                history.capPast()
+                previous.history = history
+            }
             try JSONEncoder().encode(previous).write(to: base.appendingPathComponent("position.previous.json"), options: .atomic)
         }
         try JSONEncoder().encode(record).write(to: primary, options: .atomic)
@@ -486,6 +496,9 @@ extension ReadingStore {
         let saved = try checkedPosition(for: book)
         var history = progress(for: book)?.history ?? LockReadingHistory()
         let current = try currentWindow(in: manifest, saved: saved, limit: history.future.last)
+        if history.replayOrigin == nil {
+            history.replayOrigin = replayOrigin(for: history, current: current.page.start, in: manifest)
+        }
         let destination: LockWindow
         switch direction {
         case .next:
@@ -500,16 +513,17 @@ extension ReadingStore {
             }
             history.past.append(current.page.start)
         case .previous:
-            let earlier = try history.past.popLast() ?? previousStart(
-                in: manifest, from: current.chapter, before: current.page.start
-            )
-            guard let earlier else { throw LockReadingError.beginning }
+            if history.past.isEmpty {
+                history.past = try rebuildPast(of: current, origin: history.replayOrigin, in: manifest)
+            }
+            guard let earlier = history.past.popLast() else { throw LockReadingError.beginning }
             history.future.append(current.page.start)
             destination = try anchoredWindow(earlier, in: manifest, limit: current.page.start)
         }
+        history.capPast()
         let page = try lockPage(destination, in: manifest, history: history)
         guard Date() < deadline else { throw LockReadingError.expired }
-        try writeProgress(PositionRecord(position: page.position, history: history), book: book)
+        try writeProgress(PositionRecord(position: page.position, history: history), in: manifest)
         owners[book.id] = nil
         return page
     }
@@ -591,6 +605,40 @@ extension ReadingStore {
             if let start = try chapter.previous(before: ordinal == index ? cursor : nil) { return start }
         }
         return nil
+    }
+
+    private func rebuildPast(
+        of current: LockWindow, origin: ReadingPosition?, in manifest: Manifest
+    ) throws -> [ReadingPosition] {
+        for index in stride(from: current.chapter, through: 0, by: -1) {
+            let chapter = try lockChapter(index, in: manifest)
+            let starts = try chapter.previousStarts(
+                before: index == current.chapter ? current.page.start : nil,
+                from: origin?.chapterID == chapter.chapterID ? origin : nil,
+                keeping: LockReadingHistory.maximumPast
+            )
+            if !starts.isEmpty { return starts }
+        }
+        return []
+    }
+
+    private func replayOrigin(
+        for history: LockReadingHistory, current: ReadingPosition, in manifest: Manifest
+    ) -> ReadingPosition {
+        // Old history can include a short page just before the original in-app anchor.
+        // Find that split before trimming old records, retaining only its text coordinate.
+        let starts = history.past + [current] + Array(history.future.reversed())
+        var chapter: LockChapterText?
+        for (earlier, later) in zip(starts, starts.dropFirst()) where earlier.chapterID == later.chapterID {
+            if chapter?.chapterID != earlier.chapterID,
+               let index = manifest.book.chapters.firstIndex(where: { $0.id == earlier.chapterID }) {
+                chapter = try? lockChapter(index, in: manifest)
+            }
+            if let chapter, let page = try? chapter.page(at: earlier), page.next != later {
+                return later
+            }
+        }
+        return history.past.first ?? current
     }
 
     private func lockPage(

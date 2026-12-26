@@ -73,6 +73,10 @@ Stage 2 commit `ef8bee2` passed the device build, IPA upload, 30 unit tests and 
 
 Physical iPhone checks remain open. Text wrapping uses a conservative width estimate, so check legibility on the actual Lock Screen with each font. The app queues each action delivered by iOS. The cold-path test uses a fresh store without reader UI. iOS delivery after swiping away the app, Live Activity signing and release timing still need the owner's check. Stage 3 is gated on the owner's result and approval.
 
+### M3 Previous history cap
+
+The position record and its backup retain at most 500 Previous anchors on a successful position write. Going farther back recalculates chapter pages from their text, preserving the original in-app starting offset and continuing across chapter boundaries. Existing position records are read in place and shortened on the next successful write. The regression test advances and reverses 1,005 turns across chapters, reopens an oversized existing save, and compares every returned line and anchor. CI is in progress.
+
 ### M3 Stage 2 phone checklist
 
 1. Install the M3 IPA over your existing install with the same Apple Account in iLoader. Open LockReader, confirm your book and place survived, then open **Lock Screen** and start a session. Check that any old sample activity disappears and one reading activity appears.
