@@ -61,17 +61,18 @@ struct LockReaderLiveActivity: Widget {
 
     private func controls(_ context: ActivityViewContext<ReadingActivity>) -> some View {
         let session = context.attributes.sessionID
-        let canTurn = !finished(context) && context.state.status.canTurn
+        let expired = finished(context)
+        let canTurn = context.state.status.canTurn
         let deadline = context.attributes.deadline
         return HStack(spacing: 8) {
             Button(intent: MoveReadingIntent(sessionID: session, forward: false)) {
                 Text("Previous").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
             }
-            .disabled(!canTurn || !context.state.hasPrevious)
+            .disabled(!expired && (!canTurn || !context.state.hasPrevious))
             Button(intent: MoveReadingIntent(sessionID: session, forward: true)) {
                 Text("Next").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
             }
-            .disabled(!canTurn || !context.state.hasNext)
+            .disabled(!expired && (!canTurn || !context.state.hasNext))
             Spacer(minLength: 0)
             Text(timerInterval: min(Date(), deadline)...deadline, pauseTime: deadline, countsDown: true)
                 .font(.system(size: 13, weight: .medium).monospacedDigit())
