@@ -3,6 +3,19 @@ import ReaderCore
 import XCTest
 
 final class LibraryTests: XCTestCase {
+    func testKeepScreenAwakeDefaultsOffAndPersistsAcrossStores() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = ReadingStore(directory: directory)
+        var settings = try await store.settings()
+        XCTAssertFalse(settings.keepScreenAwake ?? false)
+        settings.keepScreenAwake = true
+        try await store.saveSettings(settings)
+        let reopened = ReadingStore(directory: directory)
+        let restored = try await reopened.settings()
+        XCTAssertEqual(restored.keepScreenAwake, true)
+    }
+
     func testLargeIllustratedBookStoresMediaSeparatelyAndIsolatesCorruptChapter() async throws {
         let fixture = try EPUBTests.fixture("M2-Illustrated")
         let original = try EPUB.importBook(fixture)

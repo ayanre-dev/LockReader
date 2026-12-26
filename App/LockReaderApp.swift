@@ -32,7 +32,7 @@ private struct LibraryView: View {
             }
             .navigationTitle("LockReader")
             .navigationDestination(isPresented: $reading) {
-                ReaderScreen(reader: reader)
+                ReaderScreen(reader: reader, covered: sessionControls)
                     .toolbar {
                         ToolbarItem(placement: .topBarLeading) {
                             Button("Lock Screen", systemImage: "lock") { sessionControls = true }

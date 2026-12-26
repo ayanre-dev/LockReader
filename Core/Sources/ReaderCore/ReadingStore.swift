@@ -19,6 +19,7 @@ public struct ReaderSettings: Codable, Equatable, Sendable {
     public var font = "Mincho"
     public var dark = false
     public var lockSessionMinutes: Int?
+    public var keepScreenAwake: Bool?
     public init() {}
 }
 

@@ -240,6 +240,18 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
 
     var lockSessionMinutes: Int { settings.lockSessionMinutes ?? 15 }
 
+    func setKeepScreenAwake(_ enabled: Bool) async {
+        guard !busy, (settings.keepScreenAwake ?? false) != enabled else { return }
+        busy = true
+        defer { busy = false }
+        var next = settings
+        next.keepScreenAwake = enabled
+        do {
+            try await store.saveSettings(next)
+            settings = next
+        } catch { show(error) }
+    }
+
     func setLockSessionMinutes(_ minutes: Int) async {
         guard (1...480).contains(minutes), !busy else { return }
         busy = true

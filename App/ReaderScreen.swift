@@ -5,7 +5,13 @@ import WebKit
 
 struct ReaderScreen: View {
     @ObservedObject var reader: ReaderController
+    let covered: Bool
+    @Environment(\.scenePhase) private var scenePhase
     @State private var sheet: ReaderNavigationSheet.Mode?
+
+    private var keepsScreenAwake: Bool {
+        reader.settings.keepScreenAwake == true && reader.ready && !covered && sheet == nil && scenePhase == .active
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -77,6 +83,10 @@ struct ReaderScreen: View {
                         Button("Wide") { change { $0.spacing = 2.2 } }
                     }
                     Button(reader.settings.dark ? "Light theme" : "Dark theme") { change { $0.dark.toggle() } }
+                    Toggle("Keep screen awake", isOn: Binding(
+                        get: { reader.settings.keepScreenAwake == true },
+                        set: { enabled in Task { await reader.setKeepScreenAwake(enabled) } }
+                    ))
                 }
                 .disabled(!reader.ready || reader.busy)
             }
@@ -100,7 +110,13 @@ struct ReaderScreen: View {
         }
         .sheet(item: $sheet) { ReaderNavigationSheet(reader: reader, mode: $0) }
         .task { reader.prepareWebView() }
-        .onDisappear { reader.flushPosition() }
+        .onChange(of: keepsScreenAwake, initial: true) {
+            UIApplication.shared.isIdleTimerDisabled = keepsScreenAwake
+        }
+        .onDisappear {
+            UIApplication.shared.isIdleTimerDisabled = false
+            reader.flushPosition()
+        }
     }
 
     private func change(_ edit: (inout ReaderSettings) -> Void) {
