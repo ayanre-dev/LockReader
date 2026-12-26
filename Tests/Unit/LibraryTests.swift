@@ -1,5 +1,5 @@
 import Foundation
-import ReaderCore
+@testable import ReaderCore
 import XCTest
 
 final class LibraryTests: XCTestCase {
@@ -19,8 +19,12 @@ final class LibraryTests: XCTestCase {
     func testLargeIllustratedBookStoresMediaSeparatelyAndIsolatesCorruptChapter() async throws {
         let fixture = try EPUBTests.fixture("M2-Illustrated")
         var start = ProcessInfo.processInfo.systemUptime
-        let original = try EPUB.importBook(fixture)
+        var firstChapterTime: TimeInterval?
+        let original = try EPUB.importBook(fixture) {
+            firstChapterTime = ProcessInfo.processInfo.systemUptime - start
+        }
         let parseTime = ProcessInfo.processInfo.systemUptime - start
+        let firstParse = try XCTUnwrap(firstChapterTime)
         XCTAssertGreaterThan(original.original.count, 2_000_000)
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -33,7 +37,8 @@ final class LibraryTests: XCTestCase {
         start = ProcessInfo.processInfo.systemUptime
         let entries = try await store.library()
         let libraryTime = ProcessInfo.processInfo.systemUptime - start
-        print(String(format: "EPUB_STORAGE_TIMING parse=%.3fs save=%.3fs shelf=%.3fs", parseTime, saveTime, libraryTime))
+        print(String(format: "EPUB_STORAGE_TIMING parse=%.3fs firstParse=%.3fs save=%.3fs shelf=%.3fs",
+                     parseTime, firstParse, saveTime, libraryTime))
         let large = try XCTUnwrap(entries.first { $0.id == original.book.id })
         let cover = try XCTUnwrap(large.coverURL)
         let generation = cover.deletingLastPathComponent()
@@ -65,6 +70,35 @@ final class LibraryTests: XCTestCase {
         } catch {
             let remaining = try await store.library()
             XCTAssertEqual(remaining.count, 2)
+        }
+    }
+
+    func testPreloadChecksBookGenerationAndLeavesPositionPut() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = ReadingStore(directory: dir)
+        let book = try EPUB.open(EPUBTests.fixture("Japanese-Small"))
+        try await store.saveBook(book)
+        _ = try await store.openSession(book.id)
+        let start = ReadingPosition(bookID: book.id, chapterID: "ch1", blockIndex: 0, charOffset: 0)
+        try await store.save(start, sequence: 1)
+        let preload = try await store.preloadChapter(at: 1, in: book.id)
+        let requested = try await store.chapter(at: 1, in: book.id, using: preload)
+        XCTAssertEqual(requested.id, "ch2")
+        XCTAssertTrue(requested.html.contains("data:image/png;base64,"))
+        let skipped = try await store.chapter(at: 2, in: book.id, using: preload)
+        XCTAssertEqual(skipped.id, "ch3")
+
+        try await store.saveBook(book)
+        let shelf = try await store.library()
+        let generation = try XCTUnwrap(shelf.first?.coverURL).deletingLastPathComponent()
+        try Data("damaged".utf8).write(to: generation.appendingPathComponent("chapter-1.json"), options: .atomic)
+        do {
+            _ = try await store.chapter(at: 1, in: book.id, using: preload)
+            XCTFail("A preload from the previous generation must not mask the damaged chapter.")
+        } catch LibraryError.damaged {
+            let saved = await store.loadPosition(for: book)
+            XCTAssertEqual(saved, start)
         }
     }
 

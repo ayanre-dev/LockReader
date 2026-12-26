@@ -45,6 +45,13 @@ public struct ReadingSession: Sendable {
     public let preparedChapter: ReaderBook.Chapter?
 }
 
+public struct PreloadedChapter: Sendable {
+    fileprivate let bookID: String
+    fileprivate let generation: UUID
+    fileprivate let index: Int
+    fileprivate let chapter: ReaderBook.Chapter
+}
+
 public actor ReadingStore {
     public static let shared = ReadingStore(
         directory: URL.applicationSupportDirectory.appendingPathComponent("LockReader")
@@ -93,7 +100,7 @@ public actor ReadingStore {
         return books.appendingPathComponent(id)
     }
 
-    private func read<T: Codable>(_ type: T.Type, at url: URL) throws -> T {
+    private nonisolated func read<T: Codable>(_ type: T.Type, at url: URL) throws -> T {
         guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
               (1...48 * 1024 * 1024).contains(size),
               let data = try? Data(contentsOf: url),
@@ -360,8 +367,31 @@ public actor ReadingStore {
         }
     }
 
-    public func chapter(at index: Int, in id: String) throws -> ReaderBook.Chapter {
-        try chapter(at: index, in: manifest(id))
+    public func chapter(at index: Int, in id: String, using preload: PreloadedChapter? = nil) throws -> ReaderBook.Chapter {
+        let value = try manifest(id)
+        if let preload, preload.bookID == id, preload.generation == value.generation, preload.index == index {
+            return preload.chapter
+        }
+        return try chapter(at: index, in: value)
+    }
+
+    public func preloadChapter(at index: Int, in id: String) async throws -> PreloadedChapter {
+        try Task.checkCancellation()
+        let value = try manifest(id)
+        guard value.book.chapters.indices.contains(index) else { throw LibraryError.damaged }
+        let metadata = value.book.chapters[index]
+        let root = try folder(id).appendingPathComponent(value.generation.uuidString)
+        let task = Task.detached(priority: .utility) {
+            try Task.checkCancellation()
+            return try self.readChapter(metadata, at: index, in: root)
+        }
+        let chapter = try await withTaskCancellationHandler {
+            try await task.value
+        } onCancel: {
+            task.cancel()
+        }
+        try Task.checkCancellation()
+        return PreloadedChapter(bookID: id, generation: value.generation, index: index, chapter: chapter)
     }
 
     private func chapter(at index: Int, in value: Manifest) throws -> ReaderBook.Chapter {
@@ -369,13 +399,19 @@ public actor ReadingStore {
         let chapter = value.book.chapters[index]
         let root = try folder(value.book.id).appendingPathComponent(value.generation.uuidString)
         do {
-            let content = try read(ChapterFiles.self, at: root.appendingPathComponent("chapter-\(index).json"))
-            return .init(id: chapter.id, title: chapter.title, html: try content.render(at: root),
-                         blockCount: chapter.blockCount)
+            return try readChapter(chapter, at: index, in: root)
         } catch {
             damagedGenerations.insert(value.generation)
             throw LibraryError.damaged
         }
+    }
+
+    private nonisolated func readChapter(
+        _ chapter: ReaderBook.Chapter, at index: Int, in root: URL
+    ) throws -> ReaderBook.Chapter {
+        let content = try read(ChapterFiles.self, at: root.appendingPathComponent("chapter-\(index).json"))
+        return .init(id: chapter.id, title: chapter.title, html: try content.render(at: root),
+                     blockCount: chapter.blockCount)
     }
 
     public func search(_ query: String, in id: String) throws -> [SearchHit] {

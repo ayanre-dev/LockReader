@@ -11,17 +11,22 @@ final class ReaderWebTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
         let fixture = try EPUBTests.fixture("M2-Illustrated")
         let reader = ReaderController(directory: directory)
-        var start = ProcessInfo.processInfo.systemUptime
+        let importStarted = ProcessInfo.processInfo.systemUptime
         let imported = await reader.open(fixture)
-        let importTime = ProcessInfo.processInfo.systemUptime - start
+        let importTime = ProcessInfo.processInfo.systemUptime - importStarted
         XCTAssertTrue(imported)
         let book = try XCTUnwrap(reader.book)
         let last = try XCTUnwrap(book.chapters.last)
         XCTAssertEqual(book.chapters.count, 64)
         let window = try show(reader)
         defer { window.isHidden = true }
+        reader.prepareWebView()
+        try await waitFor { reader.ready }
+        let firstReadable = ProcessInfo.processInfo.systemUptime - importStarted
+        let importedPage = try await inspect(reader)
+        XCTAssertEqual(importedPage["imageLoaded"] as? Bool, true)
 
-        start = ProcessInfo.processInfo.systemUptime
+        var start = ProcessInfo.processInfo.systemUptime
         let selected = await reader.select(book.id)
         XCTAssertTrue(selected)
         reader.prepareWebView()
@@ -29,6 +34,8 @@ final class ReaderWebTests: XCTestCase {
         let bookTime = ProcessInfo.processInfo.systemUptime - start
         let firstPage = try await inspect(reader)
         XCTAssertEqual(firstPage["imageLoaded"] as? Bool, true)
+        reader.setReaderVisible(true)
+        defer { reader.setReaderVisible(false) }
 
         start = ProcessInfo.processInfo.systemUptime
         await reader.jump(to: last.id)
@@ -51,8 +58,8 @@ final class ReaderWebTests: XCTestCase {
         let restored = try await inspect(reopened)
         XCTAssertEqual((restored["position"] as? [String: Any])?["chapterID"] as? String, last.id)
         XCTAssertEqual(restored["imageLoaded"] as? Bool, true)
-        print(String(format: "EPUB_TIMING import=%.3fs book=%.3fs chapter=%.3fs restore=%.3fs",
-                     importTime, bookTime, chapterTime, restoreTime))
+        print(String(format: "EPUB_TIMING import=%.3fs firstReadable=%.3fs book=%.3fs chapter=%.3fs restore=%.3fs",
+                     importTime, firstReadable, bookTime, chapterTime, restoreTime))
     }
 
     @MainActor

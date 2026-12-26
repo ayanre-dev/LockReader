@@ -30,13 +30,17 @@ public enum EPUB {
     }
 
     public static func importBook(_ url: URL) throws -> (book: ReaderBook, original: Data) {
+        try importBook(url, firstChapter: nil)
+    }
+
+    static func importBook(_ url: URL, firstChapter: (() -> Void)?) throws -> (book: ReaderBook, original: Data) {
         guard url.isFileURL else { throw EPUBError.invalid }
         do {
             let handle = try FileHandle(forReadingFrom: url)
             defer { try? handle.close() }
             let data = try handle.read(upToCount: archiveLimit + 1) ?? Data()
             guard data.count <= archiveLimit else { throw EPUBError.tooLarge }
-            return (try read(data), data)
+            return (try read(data, firstChapter: firstChapter), data)
         } catch let error as EPUBError {
             throw error
         } catch {
@@ -50,7 +54,7 @@ public enum EPUB {
         let properties: [Substring]
     }
 
-    private static func read(_ bytes: Data) throws -> ReaderBook {
+    private static func read(_ bytes: Data, firstChapter: (() -> Void)?) throws -> ReaderBook {
         let archive = try Archive(data: bytes, accessMode: .read)
         var entries: [String: Entry] = [:]
         var expanded: UInt64 = 0
@@ -205,6 +209,7 @@ public enum EPUB {
                 id: id, title: label.flatMap { $0.isEmpty ? nil : $0 } ?? "Chapter \(chapters.count + 1)",
                 html: html, blockCount: sanitizer.blockCount
             ))
+            if chapters.count == 1 { firstChapter?() }
         }
         guard !chapters.isEmpty else { throw EPUBError.invalid }
         func chapterLinks(_ links: [(href: String, title: String)], relativeTo base: String)

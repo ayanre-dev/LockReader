@@ -34,6 +34,15 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
     private var refreshingLockPosition = false
     private var lockRefreshPending = false
     private var preparedChapter: ReaderBook.Chapter?
+    private struct PreloadTarget: Equatable {
+        let revision: UUID
+        let bookID: String
+        let index: Int
+    }
+    private var readerVisible = false
+    private var preloadTarget: PreloadTarget?
+    private var preloadTask: Task<Void, Never>?
+    private var preloadedChapter: PreloadedChapter?
 
     init(
         directory: URL? = nil, resources: Bundle = .main,
@@ -154,6 +163,7 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
             if book?.id == id { await saveCurrentPosition() }
             try await store.delete(id)
             if book?.id == id {
+                cancelPreload()
                 revision = UUID()
                 book = nil
                 sessionOwner = nil
@@ -193,6 +203,7 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
         errorMessage = (error as? LocalizedError)?.errorDescription ?? LibraryError.storage.errorDescription
     }
     private func install(_ book: ReaderBook, position: ReadingPosition?) {
+        cancelPreload()
         revision = UUID()
         ready = false
         loadingNavigation = nil
@@ -218,6 +229,47 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
             loadingNavigation = navigation
         } catch {
             loadFailed("The bundled reader could not be loaded.")
+        }
+    }
+
+    func setReaderVisible(_ visible: Bool) {
+        readerVisible = visible
+        if visible { updatePreload() }
+        else { cancelPreload() }
+    }
+
+    private func cancelPreload() {
+        preloadTarget = nil
+        preloadedChapter = nil
+        preloadTask?.cancel()
+    }
+
+    private func updatePreload() {
+        guard readerVisible, ready, let book, let chapterID,
+              let current = book.chapters.firstIndex(where: { $0.id == chapterID }),
+              book.chapters.indices.contains(current + 1) else {
+            cancelPreload()
+            return
+        }
+        let target = PreloadTarget(revision: revision, bookID: book.id, index: current + 1)
+        guard target != preloadTarget else { return }
+        cancelPreload()
+        preloadTarget = target
+        startPreload()
+    }
+
+    private func startPreload() {
+        // A canceled read can finish its current disk operation before releasing the slot.
+        guard preloadTask == nil, let target = preloadTarget else { return }
+        preloadTask = Task(priority: .utility) { [weak self, store] in
+            let result = try? await store.preloadChapter(at: target.index, in: target.bookID)
+            guard let self else { return }
+            preloadTask = nil
+            if Task.isCancelled || target != preloadTarget {
+                startPreload()
+            } else {
+                preloadedChapter = result
+            }
         }
     }
 
@@ -372,12 +424,14 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
         let request = revision
         let prepared = preparedChapter
         preparedChapter = nil
+        let preload = preloadedChapter
+        cancelPreload()
         do {
             let chapter: ReaderBook.Chapter
             if let prepared, prepared.id == book.chapters[index].id {
                 chapter = prepared
             } else {
-                chapter = try await store.chapter(at: index, in: book.id)
+                chapter = try await store.chapter(at: index, in: book.id, using: preload)
             }
             guard revision == request, let html = chapterHTML(chapter) else { return (nil, "Chapter unavailable") }
             return (html, nil)
@@ -406,8 +460,10 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
            let chapter = book.chapters.first(where: { $0.id == id }), block < chapter.blockCount,
            let offset = raw["charOffset"] as? Int, offset >= 0 {
             position = ReadingPosition(bookID: book.id, chapterID: id, blockIndex: block, charOffset: offset)
+            let changedChapter = chapterID != id
             chapterID = id
             flushPosition()
+            if changedChapter || preloadTarget == nil { updatePreload() }
             return (true, nil)
         }
         return (nil, "Invalid reader request")
@@ -435,6 +491,7 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
                 guard navigation === loadingNavigation else { return }
                 loadingNavigation = nil
                 ready = true
+                updatePreload()
             } catch {
                 guard navigation === loadingNavigation else { return }
                 loadFailed("This chapter could not be opened by the reader. Try again.")
@@ -472,6 +529,7 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
     private func loadFailed(_ message: String) {
         loadingNavigation = nil
         preparedChapter = nil
+        cancelPreload()
         ready = false
         canRetry = true
         errorMessage = message

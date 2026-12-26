@@ -109,11 +109,15 @@ struct ReaderScreen: View {
             .disabled(!reader.ready || reader.busy)
         }
         .sheet(item: $sheet) { ReaderNavigationSheet(reader: reader, mode: $0) }
-        .task { reader.prepareWebView() }
+        .task {
+            reader.setReaderVisible(true)
+            reader.prepareWebView()
+        }
         .onChange(of: keepsScreenAwake, initial: true) {
             UIApplication.shared.isIdleTimerDisabled = keepsScreenAwake
         }
         .onDisappear {
+            reader.setReaderVisible(false)
             UIApplication.shared.isIdleTimerDisabled = false
             reader.flushPosition()
         }
