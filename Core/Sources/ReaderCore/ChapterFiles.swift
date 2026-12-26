@@ -62,45 +62,40 @@ struct ChapterFiles: Codable {
         return (url, size)
     }
 
-    func closestImage(toBlock blockIndex: Int, charOffset: Int) throws -> Int? {
-        guard !images.isEmpty else { return nil }
-        var best: (distance: Int, block: Int, content: Substring)?
+    func imagesByDistance(toBlock blockIndex: Int, charOffset: Int) throws -> [Int] {
+        guard !images.isEmpty else { return [] }
+        var matches: [(blockDistance: Int, textDistance: Int, index: Int)] = []
+        let prefix = "lockreader-image:"
         for match in try blockMatches() {
             guard let id = Range(match.range(at: 2), in: html), let block = Int(html[id]),
                   let range = Range(match.range(at: 3), in: html) else { throw LibraryError.damaged }
             let content = html[range]
             guard content.contains("<img src=\"lockreader-image:") else { continue }
-            let distance = abs(block - blockIndex)
-            if best.map({ distance < $0.distance }) ?? true {
-                best = (distance, block, content)
-            }
-        }
-        guard let best else { return nil }
-        let xml = best.content.replacingOccurrences(of: #"<(img\b[^>]*|br)>"#,
-                                                     with: "<$1/>", options: .regularExpression)
-        let node = try BookXML.parse(Data("<p>\(xml)</p>".utf8))
-        let prefix = "lockreader-image:"
-        var text = ""
-        var nearest: (distance: Int, index: Int)?
-        func visit(_ parts: [BookXML.Part]) {
-            for part in parts {
-                switch part {
-                case .text(let value):
-                    text += value
-                case .element(let child):
-                    if child.name == "rt" || child.name == "rp" { continue }
-                    if child.name == "img", let source = child.attributes["src"], source.hasPrefix(prefix),
-                       let index = Int(source.dropFirst(prefix.count)), images.indices.contains(index) {
-                        let distance = best.block == blockIndex ? abs(ReadingText.normalize(text).count - charOffset) : 0
-                        if nearest.map({ distance < $0.distance }) ?? true { nearest = (distance, index) }
-                    } else {
-                        visit(child.children)
+            let xml = content.replacingOccurrences(of: #"<(img\b[^>]*|br)>"#,
+                                                   with: "<$1/>", options: .regularExpression)
+            let node = try BookXML.parse(Data("<p>\(xml)</p>".utf8))
+            var text = ""
+            func visit(_ parts: [BookXML.Part]) {
+                for part in parts {
+                    switch part {
+                    case .text(let value):
+                        text += value
+                    case .element(let child):
+                        if child.name == "rt" || child.name == "rp" { continue }
+                        if child.name == "img", let source = child.attributes["src"], source.hasPrefix(prefix),
+                           let index = Int(source.dropFirst(prefix.count)), images.indices.contains(index) {
+                            let distance = block == blockIndex ? abs(ReadingText.normalize(text).count - charOffset) : 0
+                            matches.append((abs(block - blockIndex), distance, index))
+                        } else {
+                            visit(child.children)
+                        }
                     }
                 }
             }
+            visit(node.children)
         }
-        visit(node.children)
-        return nearest?.index
+        return matches.sorted { ($0.blockDistance, $0.textDistance, $0.index) <
+            ($1.blockDistance, $1.textDistance, $1.index) }.map { $0.index }
     }
 
     private func blockMatches() throws -> [NSTextCheckingResult] {

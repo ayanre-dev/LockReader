@@ -5,6 +5,7 @@ import Foundation
 struct ReadingActivity: ActivityAttributes, Sendable {
     enum Status: String, Codable, Hashable, Sendable {
         case reading, beginning, end, finished, ended, bookChanged, unavailable, imageUnavailable
+        case noImage, imageLoadFailed, imageShowFailed
 
         var message: String? {
             switch self {
@@ -16,6 +17,9 @@ struct ReadingActivity: ActivityAttributes, Sendable {
             case .bookChanged: "Book changed. Start a new session."
             case .unavailable: "Could not read this page. Try again."
             case .imageUnavailable: "Illustration unavailable."
+            case .noImage: "No image in this book"
+            case .imageLoadFailed: "Could not load the illustration."
+            case .imageShowFailed: "Could not show the illustration."
             }
         }
 
@@ -32,6 +36,7 @@ struct ReadingActivity: ActivityAttributes, Sendable {
         var appGroupChallenge: UUID?
         var hasImage: Bool?
         var imageID: UUID?
+        var imagePresentationVersion: Int?
     }
 
     let sessionID: String
@@ -41,6 +46,7 @@ struct ReadingActivity: ActivityAttributes, Sendable {
 
 struct ToggleReadingImageIntent: LiveActivityIntent {
     static let title: LocalizedStringResource = "Toggle LockReader illustration"
+    static let openAppWhenRun = false
 
     @Parameter(title: "Reading session") var sessionID: String
 

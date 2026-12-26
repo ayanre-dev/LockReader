@@ -3,6 +3,7 @@ import Foundation
 import ReaderCore
 
 struct ReadingActivityRequest {
+    private static let imagePresentationVersion = 1
     enum StartError: LocalizedError {
         case duration, payload
 
@@ -47,19 +48,29 @@ struct ReadingActivityRequest {
     ) async throws -> ReadingActivity.ContentState {
         guard Date() < attributes.deadline else { throw LockReadingError.expired }
         var state = current
+        if state.imagePresentationVersion != Self.imagePresentationVersion {
+            state = Self.content(try await store.lockPage(bookID: attributes.bookID))
+            state.appGroupChallenge = current.appGroupChallenge
+        }
         if state.imageID != nil {
+            _ = try await store.lockPage(bookID: attributes.bookID)
             state.imageID = nil
             return state
         }
         guard let illustration = try await store.lockImage(bookID: attributes.bookID, deadline: attributes.deadline) else {
             state.hasImage = false
-            state.status = .imageUnavailable
+            state.status = .noImage
             return state
         }
         guard Date() < attributes.deadline else { throw LockReadingError.expired }
         state = Self.content(illustration.page)
+        state.hasImage = true
         state.appGroupChallenge = current.appGroupChallenge
-        state.imageID = try cache.write(illustration.thumbnail)
+        do {
+            state.imageID = try cache.write(illustration.thumbnail)
+        } catch {
+            throw ReadingImageCache.Failure.unavailable
+        }
         return state
     }
 
@@ -69,7 +80,7 @@ struct ReadingActivityRequest {
     }
 
     static func makeContent(
-        title: String, lines: [String], font: String, hasPrevious: Bool, hasNext: Bool, hasImage: Bool = false
+        title: String, lines: [String], font: String, hasPrevious: Bool, hasNext: Bool, hasImage: Bool? = false
     ) -> ReadingActivity.ContentState {
         func boundedTitle(_ value: String) -> String {
             var output = ""
@@ -86,7 +97,8 @@ struct ReadingActivityRequest {
         return ReadingActivity.ContentState(
             title: boundedTitle(title), lines: rows + Array(repeating: "", count: 3 - rows.count),
             font: ["Mincho", "Gothic", "Rounded"].contains(font) ? font : "Mincho",
-            hasPrevious: hasPrevious, hasNext: hasNext, status: .reading, hasImage: hasImage
+            hasPrevious: hasPrevious, hasNext: hasNext, status: .reading, hasImage: hasImage,
+            imagePresentationVersion: imagePresentationVersion
         )
     }
 
@@ -207,7 +219,7 @@ enum ReadingActivityCoordinator {
             } catch {
                 var fallback = current
                 fallback.imageID = nil
-                fallback.status = .imageUnavailable
+                fallback.status = error is ReadingImageCache.Failure ? .imageShowFailed : .imageLoadFailed
                 await update(activity, state: fallback)
             }
         }

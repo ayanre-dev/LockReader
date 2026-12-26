@@ -115,7 +115,13 @@ Commit `b60c98e` passed device signing checks, 40 unit tests and one simulator U
 
 1. Install the M3 Images IPA in iLoader over the existing build and keep the extension. Open a chapter with an illustration and start a Lock Screen session.
 2. Tap the photo icon. Check that it displays the closest illustration. Tap the text icon and check that the same lines return. Try Previous or Next while viewing an image and check that it turns the page and shows text again.
-3. Jump to a chapter with no illustrations and check that the button is disabled and text turns still work. Swipe away the app and test the photo button again in an illustrated chapter. Compare the saved position after reopening.
+3. Try a text-only book. The photo icon should appear dimmed and tapping it should show “No image in this book” on the Lock Screen. Swipe away the app and test the photo button again in an illustrated book. Compare the saved position after reopening.
+
+### M3 Stage 3 split-spine image follow-up
+
+The old photo button was disabled by the current spine file's image flag. The new lookup searches outward from the saved position, including illustration-only pages, and prefers the earlier page on a tie. It skips a damaged asset when it can find a usable one. The photo action stays interactive even when dimmed so iOS can deliver the intent and show the no-image message. Existing activities rebuild image state from the saved position, with the same session deadline.
+
+The original split-spine EPUB fixture covers earlier-image ties and searching backwards from the last text page. Additional tests cover old activity payloads and manifests, corrupt-image fallback, a cache display failure and unchanged text and position. CI and the iPhone checks are pending.
 
 ## M0 verification
 

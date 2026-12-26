@@ -38,7 +38,7 @@ struct LockReaderLiveActivity: Widget {
     private func lines(_ context: ActivityViewContext<ReadingActivity>) -> some View {
         let illustration = context.state.imageID.flatMap(loadIllustration)
         let message = finished(context) ? ReadingActivity.Status.finished.message
-            : context.state.imageID != nil && illustration == nil ? ReadingActivity.Status.imageUnavailable.message
+            : context.state.imageID != nil && illustration == nil ? ReadingActivity.Status.imageShowFailed.message
             : context.state.status.message
         return VStack(alignment: .leading, spacing: 1) {
             HStack(spacing: 8) {
@@ -87,6 +87,8 @@ struct LockReaderLiveActivity: Widget {
         let expired = finished(context)
         let canTurn = context.state.status.canTurn
         let deadline = context.attributes.deadline
+        let showingImage = context.state.imageID != nil
+        let noImage = context.state.imagePresentationVersion != nil && context.state.hasImage == false
         return HStack(spacing: 6) {
             Button(intent: MoveReadingIntent(sessionID: session, forward: false)) {
                 Text("Previous").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
@@ -97,12 +99,13 @@ struct LockReaderLiveActivity: Widget {
             }
             .disabled(!expired && (!canTurn || !context.state.hasNext))
             Button(intent: ToggleReadingImageIntent(sessionID: session)) {
-                Image(systemName: context.state.imageID == nil ? "photo" : "text.alignleft")
+                Image(systemName: showingImage ? "text.alignleft" : "photo")
+                    .opacity(noImage ? 0.35 : 1)
                     .frame(minWidth: 44, minHeight: 44)
                     .contentShape(Rectangle())
             }
-            .accessibilityLabel(context.state.imageID == nil ? "Show image" : "Show text")
-            .disabled((context.state.hasImage != true && context.state.imageID == nil) || (!expired && !canTurn))
+            .accessibilityLabel(showingImage ? "Show text" : "Show image")
+            .accessibilityHint(noImage ? "No image in this book" : "")
             Spacer(minLength: 0)
             Text(timerInterval: min(Date(), deadline)...deadline, pauseTime: deadline, countsDown: true)
                 .font(.system(size: 13, weight: .medium).monospacedDigit())

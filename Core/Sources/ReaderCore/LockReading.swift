@@ -27,7 +27,7 @@ public struct LockReadingPage: Sendable {
     public let lines: [String]
     public let hasPrevious: Bool
     public let hasNext: Bool
-    public let hasImage: Bool
+    public let hasImage: Bool?
 }
 
 public struct LockReadingIllustration: Sendable {
@@ -58,7 +58,6 @@ struct LockChapterText {
     let bookID: String
     let chapterID: String
     let blocks: [String]
-    var hasImage = false
 
     private static let hanging: Set<Character> = ["、", "。", "」", "』"]
     private static let lineWidth = 32

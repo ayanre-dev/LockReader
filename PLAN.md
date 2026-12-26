@@ -51,7 +51,7 @@ Accept: bad, DRM-protected, huge and duplicate files give a clear message and ne
 
 **M3 Lock screen.** Stage 1 builds the Core line engine. Stage 2 ships the text Live Activity and session controls, then stops for phone feedback. Accept after verifying 100 rapid presses, exact reversal across relaunch, cold buttons, shared position, and the session deadline.
 
-Stage 3 requires owner approval. First ship only the App Group check for an iLoader-signed install, with the group entitlement in CI signing. Wait for that phone result. A working group enables a downscaled nearest-image toggle. Otherwise the image button opens the app at the nearest image. The action is disabled if the chapter has no image.
+Stage 3 begins with the App Group check in an iLoader-signed install. After shared access is confirmed, the photo control shows the nearest usable image in the EPUB spine, including image-only pages. An earlier page wins a tie. The photo control stays on the Lock Screen, reports load and display failures, and dims for a book without an image. Tapping the dimmed icon shows “No image in this book”. Toggling back restores the same lines.
 
 **M4 Web novels.** Syosetu, offline cache, random picks, save.
 Accept: every failure in the table in IMPLEMENTATION.md has a passing test.
