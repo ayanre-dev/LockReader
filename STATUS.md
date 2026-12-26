@@ -1,5 +1,18 @@
 # LockReader status
 
+## Current handoff
+
+- **Build to test in iLoader on Windows:** `LockReader-ReaderFixes.ipa` in the repo root, built from `856f480`. Install over the existing build with the same Apple Account. The preceding fully green performance build is `1a54ffe`. The owner confirmed the earlier M3 split-spine image toggle on their iPhone. The taller image, Keep screen awake and preloading builds are awaiting phone checks. [Latest IPA](https://github.com/ayanre-dev/LockReader/actions/runs/52013586144/artifacts/17937436843) · [Last green CI](https://github.com/ayanre-dev/LockReader/actions/runs/52012700043)
+- **CI cutoff:** `ReaderWebTests.testIllustratedEPUBLoadTimings` failed twice with `ReaderStateTimeout`. The latest build still passed signing, 45 of 46 unit tests and its simulator UI test. The preload and sanitizer regressions passed. Both CI attempts are linked under **Reader fixes and Syosetu check**. If asked to resume CI work, diagnose which visible-page checkpoint stalls in WebKit before rerunning. Keep the existing assertions and timeout.
+- **Code to pick up:** `720551c` adds the taller Lock Screen image and side controls. `33c238c` adds the reader-only awake setting. `1a54ffe` removes redundant storage and cover work. `39cc73c` avoids normalizing whole image blocks. `856f480` adds the one-chapter preload in `ReaderController` and `ReadingStore`. It reads off the storage actor, checks the generation on use, and falls back to a foreground load immediately. The illustrated benchmark uses `Tests/Fixtures/M2-Illustrated.epub` and reports `EPUB_TIMING`, `EPUB_STORAGE_TIMING` and `EPUB_UI_TIMING`.
+- **Scope decisions:** Progressive EPUB import remains a proposal. The parser checkpoint was measured, but the latest device-independent first-readable timing is missing because of the simulator timeout. M4 is paused for the owner's decision. The local `IMPLEMENTATION.md` text saying Syosetu scraping is allowed conflicts with the operator's published terms and guidance. Use the primary sources below before considering a revised scope such as official API discovery with browser links.
+
+### Next phone checks
+
+1. Show an illustration on the authenticated Lock Screen. Check image sharpness, side controls and countdown fit, then toggle back to the same lines.
+2. Enable **Layout → Keep screen awake**. Check that a visible reading page stays awake and that the library follows the phone's normal Auto-Lock setting.
+3. Import a large illustrated EPUB and check for prompt progress. Turn through two chapter boundaries, including one immediately after opening a chapter and one after a pause. Relaunch and verify the same book and saved place.
+
 ## M0 spike
 
 The iOS 17 test app and Live Activity use one persisted sample. Both buttons change that sample. The app sends updates to ActivityKit. The bundled WidgetKit extension hosts the Live Activity presentation.
