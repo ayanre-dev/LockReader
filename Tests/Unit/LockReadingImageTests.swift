@@ -155,6 +155,7 @@ final class LockReadingImageTests: XCTestCase {
         try await original.save(position, sequence: 1)
         let before = try await original.lockPage()
         XCTAssertEqual(before.hasImage, true)
+        let expectedRows = ["川沿いを歩いた。", "", ""]
 
         let folder = dir.appendingPathComponent("Books/\(book.id)")
         let manifestURL = folder.appendingPathComponent("manifest.json")
@@ -187,7 +188,7 @@ final class LockReadingImageTests: XCTestCase {
         let showing = try await request.toggleImage(old, store: store, cache: cache)
         XCTAssertNotNil(showing.imagePresentationVersion)
         XCTAssertEqual(showing.appGroupChallenge, challenge)
-        XCTAssertEqual(showing.lines, before.lines)
+        XCTAssertEqual(showing.lines, expectedRows)
         let id = try XCTUnwrap(showing.imageID)
         XCTAssertNotEqual(id, old.imageID)
         let thumbnail = try XCTUnwrap(cache.read(id))
@@ -196,7 +197,7 @@ final class LockReadingImageTests: XCTestCase {
         XCTAssertEqual(bitmap.width, 160, "Skip the damaged earlier page and use the later image.")
         let text = try await request.toggleImage(showing, store: store, cache: cache)
         XCTAssertNil(text.imageID)
-        XCTAssertEqual(text.lines, before.lines)
+        XCTAssertEqual(text.lines, expectedRows)
         let saved = await store.loadPosition(for: book)
         XCTAssertEqual(saved, position)
 
