@@ -4,7 +4,7 @@ import Foundation
 
 struct ReadingActivity: ActivityAttributes, Sendable {
     enum Status: String, Codable, Hashable, Sendable {
-        case reading, beginning, end, finished, ended, bookChanged, unavailable
+        case reading, beginning, end, finished, ended, bookChanged, unavailable, imageUnavailable
 
         var message: String? {
             switch self {
@@ -15,6 +15,7 @@ struct ReadingActivity: ActivityAttributes, Sendable {
             case .ended: "Session ended."
             case .bookChanged: "Book changed. Start a new session."
             case .unavailable: "Could not read this page. Try again."
+            case .imageUnavailable: "Illustration unavailable."
             }
         }
 
@@ -29,11 +30,31 @@ struct ReadingActivity: ActivityAttributes, Sendable {
         var hasNext: Bool
         var status: Status
         var appGroupChallenge: UUID?
+        var hasImage: Bool?
+        var imageID: UUID?
     }
 
     let sessionID: String
     let bookID: String
     let deadline: Date
+}
+
+struct ToggleReadingImageIntent: LiveActivityIntent {
+    static let title: LocalizedStringResource = "Toggle LockReader illustration"
+
+    @Parameter(title: "Reading session") var sessionID: String
+
+    init() {}
+
+    init(sessionID: String) { self.sessionID = sessionID }
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        #if LOCKREADER_APP
+        await ReadingActivityCoordinator.toggleImage(sessionID: sessionID)
+        #endif
+        return .result()
+    }
 }
 
 struct MoveReadingIntent: LiveActivityIntent {

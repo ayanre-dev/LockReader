@@ -62,8 +62,10 @@ struct AppGroupProbe {
         return signed == original ? [original] : [signed, original]
     }
 
+    var groupDirectories: [URL] { groupIDs.compactMap(container) }
+
     func write(_ challenge: UUID) throws {
-        guard let directory = groupIDs.compactMap(container).first else { throw Failure.unavailable }
+        guard let directory = groupDirectories.first else { throw Failure.unavailable }
         let url = markerURL(in: directory)
         do {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -75,7 +77,7 @@ struct AppGroupProbe {
     }
 
     func check(_ challenge: UUID) -> Result {
-        let directories = groupIDs.compactMap(container)
+        let directories = groupDirectories
         guard !directories.isEmpty else { return .unavailable }
         for directory in directories {
             let url = markerURL(in: directory)

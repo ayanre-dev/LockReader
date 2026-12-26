@@ -41,13 +41,35 @@ struct ReadingActivityRequest {
         return Self.content(page)
     }
 
+    @MainActor
+    func toggleImage(
+        _ current: ReadingActivity.ContentState, store: ReadingStore, cache: ReadingImageCache
+    ) async throws -> ReadingActivity.ContentState {
+        guard Date() < attributes.deadline else { throw LockReadingError.expired }
+        var state = current
+        if state.imageID != nil {
+            state.imageID = nil
+            return state
+        }
+        guard let illustration = try await store.lockImage(bookID: attributes.bookID, deadline: attributes.deadline) else {
+            state.hasImage = false
+            state.status = .imageUnavailable
+            return state
+        }
+        guard Date() < attributes.deadline else { throw LockReadingError.expired }
+        state = Self.content(illustration.page)
+        state.appGroupChallenge = current.appGroupChallenge
+        state.imageID = try cache.write(illustration.thumbnail)
+        return state
+    }
+
     static func content(_ page: LockReadingPage) -> ReadingActivity.ContentState {
         makeContent(title: page.title, lines: page.lines, font: page.font,
-                    hasPrevious: page.hasPrevious, hasNext: page.hasNext)
+                    hasPrevious: page.hasPrevious, hasNext: page.hasNext, hasImage: page.hasImage)
     }
 
     static func makeContent(
-        title: String, lines: [String], font: String, hasPrevious: Bool, hasNext: Bool
+        title: String, lines: [String], font: String, hasPrevious: Bool, hasNext: Bool, hasImage: Bool = false
     ) -> ReadingActivity.ContentState {
         func boundedTitle(_ value: String) -> String {
             var output = ""
@@ -64,7 +86,7 @@ struct ReadingActivityRequest {
         return ReadingActivity.ContentState(
             title: boundedTitle(title), lines: rows + Array(repeating: "", count: 3 - rows.count),
             font: ["Mincho", "Gothic", "Rounded"].contains(font) ? font : "Mincho",
-            hasPrevious: hasPrevious, hasNext: hasNext, status: .reading
+            hasPrevious: hasPrevious, hasNext: hasNext, status: .reading, hasImage: hasImage
         )
     }
 
@@ -167,6 +189,30 @@ enum ReadingActivityCoordinator {
         }
     }
 
+    static func toggleImage(sessionID: String, store: ReadingStore = .shared) async {
+        await queue.run {
+            guard let activity = await current(), activity.attributes.sessionID == sessionID else { return }
+            let current = lastSent[activity.id] ?? activity.content.state
+            do {
+                let request = ReadingActivityRequest(attributes: activity.attributes)
+                let cache = ReadingImageCache(probe: AppGroupProbe(surface: .app))
+                let next = try await request.toggleImage(current, store: store, cache: cache)
+                await update(activity, state: next)
+            } catch LockReadingError.expired {
+                await finish(activity, status: .finished)
+            } catch LockReadingError.bookChanged {
+                await show(LockReadingError.bookChanged, in: activity)
+            } catch LockReadingError.noBook {
+                await show(LockReadingError.noBook, in: activity)
+            } catch {
+                var fallback = current
+                fallback.imageID = nil
+                fallback.status = .imageUnavailable
+                await update(activity, state: fallback)
+            }
+        }
+    }
+
     static func end(sessionID: String? = nil) async -> String {
         await queue.run {
             await dismissLegacy()
@@ -223,7 +269,7 @@ enum ReadingActivityCoordinator {
         switch error as? LockReadingError {
         case .beginning: state.status = .beginning; state.hasPrevious = false
         case .end: state.status = .end; state.hasNext = false
-        case .bookChanged, .noBook: state.status = .bookChanged
+        case .bookChanged, .noBook: state.status = .bookChanged; state.imageID = nil
         default: state.status = .unavailable
         }
         await update(activity, state: state)

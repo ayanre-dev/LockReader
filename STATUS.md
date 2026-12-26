@@ -105,6 +105,18 @@ Commit `15a5251` passed the device build, both signed entitlement checks, 37 uni
 2. Open an EPUB, tap **Lock Screen**, and start a session for at least five minutes. Tap **Check App Group** and note the message in the app.
 3. Lock the phone and read the **App Group** result next to the book title. Send back both messages. If the activity itself is missing, say so.
 
+The owner reported **App Group: shared**, confirming that the extension independently read the app's check file after iLoader signing.
+
+### M3 Stage 3 illustration toggle
+
+The Live Activity's photo button switches between the nearest illustration and the reading lines. It is disabled in chapters without images. Previous and Next return to text at the new page. The toggle and thumbnail cache do not write the reading position. The cache retains eight recent thumbnails. Missing or damaged illustrations leave the text available. Expired actions still end the current session.
+
+The device build and simulator suite are in progress. Actual image rendering, control-row fit, and iLoader signing on this build remain phone checks.
+
+1. Install the M3 Images IPA in iLoader over the existing build and keep the extension. Open a chapter with an illustration and start a Lock Screen session.
+2. Tap the photo icon. Check that it displays the closest illustration. Tap the text icon and check that the same lines return. Try Previous or Next while viewing an image and check that it turns the page and shows text again.
+3. Jump to a chapter with no illustrations and check that the button is disabled and text turns still work. Swipe away the app and test the photo button again in an illustrated chapter. Compare the saved position after reopening.
+
 ## M0 verification
 
 Windows checks passed for the YAML configuration, Bash workflow syntax and original handoff documents.

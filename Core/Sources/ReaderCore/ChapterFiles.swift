@@ -34,13 +34,7 @@ struct ChapterFiles: Codable {
         var result = html
         var count = 0
         for (index, image) in images.enumerated() {
-            guard image.file.count == 70, image.file.hasSuffix(".image"),
-                  image.file.dropLast(6).utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
-                  ["image/png", "image/jpeg", "image/gif", "image/webp"].contains(image.media)
-            else { throw LibraryError.damaged }
-            let url = directory.appendingPathComponent(image.file)
-            let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
-            guard size > 0, size <= 8 * 1024 * 1024 else { throw LibraryError.damaged }
+            let (url, size) = try rasterFile(at: index, in: directory)
             count += size
             guard count <= 16 * 1024 * 1024 else { throw LibraryError.damaged }
             let data = try Data(contentsOf: url)
@@ -48,6 +42,65 @@ struct ChapterFiles: Codable {
                                                   with: "src=\"data:\(image.media);base64,\(data.base64EncodedString())\"")
         }
         return result
+    }
+
+    func raster(at index: Int, in directory: URL) throws -> Data {
+        let (url, _) = try rasterFile(at: index, in: directory)
+        return try Data(contentsOf: url)
+    }
+
+    private func rasterFile(at index: Int, in directory: URL) throws -> (URL, Int) {
+        guard images.indices.contains(index) else { throw LibraryError.damaged }
+        let image = images[index]
+        guard image.file.count == 70, image.file.hasSuffix(".image"),
+              image.file.dropLast(6).utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
+              ["image/png", "image/jpeg", "image/gif", "image/webp"].contains(image.media)
+        else { throw LibraryError.damaged }
+        let url = directory.appendingPathComponent(image.file)
+        let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+        guard (1...8 * 1024 * 1024).contains(size) else { throw LibraryError.damaged }
+        return (url, size)
+    }
+
+    func closestImage(toBlock blockIndex: Int, charOffset: Int) throws -> Int? {
+        guard !images.isEmpty else { return nil }
+        var best: (distance: Int, block: Int, content: Substring)?
+        for match in try blockMatches() {
+            guard let id = Range(match.range(at: 2), in: html), let block = Int(html[id]),
+                  let range = Range(match.range(at: 3), in: html) else { throw LibraryError.damaged }
+            let content = html[range]
+            guard content.contains("<img src=\"lockreader-image:") else { continue }
+            let distance = abs(block - blockIndex)
+            if best.map({ distance < $0.distance }) ?? true {
+                best = (distance, block, content)
+            }
+        }
+        guard let best else { return nil }
+        let xml = best.content.replacingOccurrences(of: #"<(img\b[^>]*|br)>"#,
+                                                     with: "<$1/>", options: .regularExpression)
+        let node = try BookXML.parse(Data("<p>\(xml)</p>".utf8))
+        let prefix = "lockreader-image:"
+        var text = ""
+        var nearest: (distance: Int, index: Int)?
+        func visit(_ parts: [BookXML.Part]) {
+            for part in parts {
+                switch part {
+                case .text(let value):
+                    text += value
+                case .element(let child):
+                    if child.name == "rt" || child.name == "rp" { continue }
+                    if child.name == "img", let source = child.attributes["src"], source.hasPrefix(prefix),
+                       let index = Int(source.dropFirst(prefix.count)), images.indices.contains(index) {
+                        let distance = best.block == blockIndex ? abs(ReadingText.normalize(text).count - charOffset) : 0
+                        if nearest.map({ distance < $0.distance }) ?? true { nearest = (distance, index) }
+                    } else {
+                        visit(child.children)
+                    }
+                }
+            }
+        }
+        visit(node.children)
+        return nearest?.index
     }
 
     private func blockMatches() throws -> [NSTextCheckingResult] {

@@ -1,4 +1,4 @@
-name: LockReader M3 App Group check
+name: LockReader M3 images
 on: [push, pull_request, workflow_dispatch]
 
 permissions:
@@ -57,12 +57,12 @@ jobs:
               print(f"{filename}: signed App Group verified")
           PY
           cd "$staging"
-          zip -qry "$RUNNER_TEMP/LockReader-M3-AppGroup.ipa" Payload
+          zip -qry "$RUNNER_TEMP/LockReader-M3-Images.ipa" Payload
       - name: Upload IPA
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: LockReader-M3-AppGroup
-          path: ${{ runner.temp }}/LockReader-M3-AppGroup.ipa
+          name: LockReader-M3-Images
+          path: ${{ runner.temp }}/LockReader-M3-Images.ipa
           if-no-files-found: error
       - name: Run simulator tests
         run: |

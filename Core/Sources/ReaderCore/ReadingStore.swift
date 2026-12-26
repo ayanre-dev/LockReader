@@ -70,6 +70,7 @@ public actor ReadingStore {
         let chapter: Int
         let first: ReadingPosition?
         let page: LockChapterText.Page
+        let hasImage: Bool
     }
     private let directory: URL
     private var lastSequence: [String: UInt64] = [:]
@@ -486,6 +487,24 @@ extension ReadingStore {
         return try lockPage(window, in: manifest, history: history)
     }
 
+    public func lockImage(bookID: String, deadline: Date) throws -> LockReadingIllustration? {
+        guard Date() < deadline else { throw LockReadingError.expired }
+        let manifest = try lockBook(expected: bookID)
+        let saved = try checkedPosition(for: manifest.book)
+        let history = progress(for: manifest.book)?.history ?? LockReadingHistory()
+        let window = try currentWindow(in: manifest, saved: saved, limit: history.future.last)
+        guard window.hasImage else { return nil }
+        let (files, root) = try lockChapterFiles(window.chapter, in: manifest)
+        let start = window.page.start
+        guard let index = try files.closestImage(toBlock: start.blockIndex, charOffset: start.charOffset) else {
+            return nil
+        }
+        let data = try files.raster(at: index, in: root)
+        let thumbnail = try LockImageThumbnail.make(from: data)
+        guard Date() < deadline else { throw LockReadingError.expired }
+        return LockReadingIllustration(page: try lockPage(window, in: manifest, history: history), thumbnail: thumbnail)
+    }
+
     /// The entire position change runs under one actor turn, including the disk commit.
     public func moveOnLockScreen(
         _ direction: LockReadingDirection, bookID: String, deadline: Date
@@ -543,14 +562,20 @@ extension ReadingStore {
         return try manifest(only.id)
     }
 
+    private func lockChapterFiles(_ index: Int, in manifest: Manifest) throws -> (ChapterFiles, URL) {
+        guard manifest.book.chapters.indices.contains(index) else { throw LibraryError.damaged }
+        let root = try folder(manifest.book.id).appendingPathComponent(manifest.generation.uuidString)
+        return (try read(ChapterFiles.self, at: root.appendingPathComponent("chapter-\(index).json")), root)
+    }
+
     private func lockChapter(_ index: Int, in manifest: Manifest) throws -> LockChapterText {
         guard manifest.book.chapters.indices.contains(index) else { throw LibraryError.damaged }
         let chapter = manifest.book.chapters[index]
-        let root = try folder(manifest.book.id).appendingPathComponent(manifest.generation.uuidString)
         do {
-            let data = try read(ChapterFiles.self, at: root.appendingPathComponent("chapter-\(index).json"))
+            let (data, _) = try lockChapterFiles(index, in: manifest)
             let blocks = try data.textBlocks(expectedCount: chapter.blockCount)
-            return LockChapterText(bookID: manifest.book.id, chapterID: chapter.id, blocks: blocks)
+            return LockChapterText(bookID: manifest.book.id, chapterID: chapter.id,
+                                   blocks: blocks, hasImage: !data.images.isEmpty)
         } catch {
             damagedGenerations.insert(manifest.generation)
             throw LibraryError.damaged
@@ -579,7 +604,7 @@ extension ReadingStore {
         let chapter = try lockChapter(index, in: manifest)
         guard let page = try chapter.page(at: start, before: limit?.chapterID == start.chapterID ? limit : nil),
               page.start == start else { throw LibraryError.damaged }
-        return LockWindow(chapter: index, first: chapter.first, page: page)
+        return LockWindow(chapter: index, first: chapter.first, page: page, hasImage: chapter.hasImage)
     }
 
     private func window(
@@ -591,7 +616,7 @@ extension ReadingStore {
             if let start, let page = try chapter.page(
                 at: start, before: limit?.chapterID == chapter.chapterID ? limit : nil
             ) {
-                return LockWindow(chapter: ordinal, first: chapter.first, page: page)
+                return LockWindow(chapter: ordinal, first: chapter.first, page: page, hasImage: chapter.hasImage)
             }
         }
         return nil
@@ -648,7 +673,8 @@ extension ReadingStore {
             position: window.page.start, title: manifest.book.title, font: try settings().font,
             lines: window.page.lines,
             hasPrevious: !history.past.isEmpty || window.chapter > 0 || window.first != window.page.start,
-            hasNext: !history.future.isEmpty || window.page.next != nil || window.chapter < manifest.book.chapters.count - 1
+            hasNext: !history.future.isEmpty || window.page.next != nil || window.chapter < manifest.book.chapters.count - 1,
+            hasImage: window.hasImage
         )
     }
 }

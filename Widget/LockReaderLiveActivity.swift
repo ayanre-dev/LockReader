@@ -1,5 +1,6 @@
 import ActivityKit
 import Foundation
+import ImageIO
 import SwiftUI
 import WidgetKit
 
@@ -35,7 +36,11 @@ struct LockReaderLiveActivity: Widget {
     }
 
     private func lines(_ context: ActivityViewContext<ReadingActivity>) -> some View {
-        VStack(alignment: .leading, spacing: 1) {
+        let illustration = context.state.imageID.flatMap(loadIllustration)
+        let message = finished(context) ? ReadingActivity.Status.finished.message
+            : context.state.imageID != nil && illustration == nil ? ReadingActivity.Status.imageUnavailable.message
+            : context.state.status.message
+        return VStack(alignment: .leading, spacing: 1) {
             HStack(spacing: 8) {
                 Text(verbatim: context.state.title)
                     .font(.system(size: 12, weight: .semibold))
@@ -49,15 +54,24 @@ struct LockReaderLiveActivity: Widget {
                 }
             }
             .frame(height: 15)
-            ForEach(Array(context.state.lines.enumerated()), id: \.offset) { row in
-                Text(verbatim: row.element.isEmpty ? "\u{00a0}" : row.element)
-                    .font(readingFont(context.state.font))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.4)
-                    .frame(height: 20)
-                    .accessibilityHidden(row.element.isEmpty)
+            if let illustration {
+                Image(decorative: illustration, scale: 2, orientation: .up)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(height: 62)
+                    .frame(maxWidth: .infinity)
+                    .accessibilityLabel("Book illustration")
+            } else {
+                ForEach(Array(context.state.lines.enumerated()), id: \.offset) { row in
+                    Text(verbatim: row.element.isEmpty ? "\u{00a0}" : row.element)
+                        .font(readingFont(context.state.font))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.4)
+                        .frame(height: 20)
+                        .accessibilityHidden(row.element.isEmpty)
+                }
             }
-            if let message = finished(context) ? ReadingActivity.Status.finished.message : context.state.status.message {
+            if let message {
                 Text(message)
                     .font(.system(size: 11))
                     .lineLimit(1)
@@ -73,7 +87,7 @@ struct LockReaderLiveActivity: Widget {
         let expired = finished(context)
         let canTurn = context.state.status.canTurn
         let deadline = context.attributes.deadline
-        return HStack(spacing: 8) {
+        return HStack(spacing: 6) {
             Button(intent: MoveReadingIntent(sessionID: session, forward: false)) {
                 Text("Previous").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
             }
@@ -82,6 +96,13 @@ struct LockReaderLiveActivity: Widget {
                 Text("Next").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
             }
             .disabled(!expired && (!canTurn || !context.state.hasNext))
+            Button(intent: ToggleReadingImageIntent(sessionID: session)) {
+                Image(systemName: context.state.imageID == nil ? "photo" : "text.alignleft")
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel(context.state.imageID == nil ? "Show image" : "Show text")
+            .disabled((context.state.hasImage != true && context.state.imageID == nil) || (!expired && !canTurn))
             Spacer(minLength: 0)
             Text(timerInterval: min(Date(), deadline)...deadline, pauseTime: deadline, countsDown: true)
                 .font(.system(size: 13, weight: .medium).monospacedDigit())
@@ -94,6 +115,17 @@ struct LockReaderLiveActivity: Widget {
         }
         .font(.system(size: 14, weight: .medium))
         .buttonStyle(.plain)
+    }
+
+    private func loadIllustration(_ id: UUID) -> CGImage? {
+        let cache = ReadingImageCache(probe: AppGroupProbe(surface: .activity))
+        guard let data = cache.read(id),
+              let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? Int,
+              let height = properties[kCGImagePropertyPixelHeight] as? Int,
+              (1...240).contains(width), (1...124).contains(height) else { return nil }
+        return CGImageSourceCreateImageAtIndex(source, 0, nil)
     }
 
     private func finished(_ context: ActivityViewContext<ReadingActivity>) -> Bool {
