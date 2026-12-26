@@ -9,6 +9,7 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
     @Published private(set) var ready = false
     @Published private(set) var canRetry = false
     @Published private(set) var busy = false
+    @Published private(set) var openingMessage: String?
     @Published private(set) var chapterID: String?
     @Published private(set) var pageNumber: Int?
     @Published private(set) var pageCount: Int?
@@ -19,7 +20,7 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
     var fontSize: Int { settings.fontSize }
     @Published var errorMessage: String?
 
-    let webView: WKWebView
+    private(set) lazy var webView: WKWebView = makeWebView()
     private let store: ReadingStore
     private let resources: Bundle
     private let messages: ReaderMessageHandler
@@ -32,6 +33,7 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
     private var restored = false
     private var refreshingLockPosition = false
     private var lockRefreshPending = false
+    private var preparedChapter: ReaderBook.Chapter?
 
     init(
         directory: URL? = nil, resources: Bundle = .main,
@@ -40,8 +42,12 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
         self.chapterHTML = chapterHTML
         store = directory.map { ReadingStore(directory: $0) } ?? .shared
         self.resources = resources
-        let messages = ReaderMessageHandler()
-        self.messages = messages
+        messages = ReaderMessageHandler()
+        super.init()
+        messages.owner = self
+    }
+
+    private func makeWebView() -> WKWebView {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
         configuration.userContentController.addScriptMessageHandler(
@@ -50,21 +56,24 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
         configuration.userContentController.addScriptMessageHandler(
             messages, contentWorld: .page, name: "reader"
         )
-        webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 620), configuration: configuration)
-        super.init()
-        messages.owner = self
+        let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 620), configuration: configuration)
         webView.navigationDelegate = self
         webView.scrollView.isScrollEnabled = false
         webView.scrollView.contentInsetAdjustmentBehavior = .never
         webView.isOpaque = true
         webView.accessibilityIdentifier = "epub-web-view"
+        return webView
     }
 
     @discardableResult
     func restore() async -> Bool {
         guard !restored, !busy else { return false }
         busy = true
-        defer { busy = false }
+        openingMessage = "Loading library…"
+        defer {
+            openingMessage = nil
+            busy = false
+        }
         do {
             try await store.migrate()
             settings = try await store.settings()
@@ -85,7 +94,11 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
     func open(_ url: URL) async -> Bool {
         guard !busy else { return false }
         busy = true
-        defer { busy = false }
+        openingMessage = "Importing EPUB…"
+        defer {
+            openingMessage = nil
+            busy = false
+        }
         do {
             let imported = try await Task.detached(priority: .userInitiated) {
                 let scoped = url.startAccessingSecurityScopedResource()
@@ -108,7 +121,11 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
     func select(_ id: String) async -> Bool {
         guard !busy else { return false }
         busy = true
-        defer { busy = false }
+        openingMessage = "Opening book…"
+        defer {
+            openingMessage = nil
+            busy = false
+        }
         do {
             await saveCurrentPosition()
             try await load(id)
@@ -125,6 +142,7 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
     private func install(_ session: ReadingSession) {
         sessionOwner = session.owner
         bookmarks = session.bookmarks
+        preparedChapter = session.preparedChapter
         install(session.book, position: session.position)
     }
 
@@ -142,6 +160,7 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
                 position = nil
                 bookmarks = []
                 loadingNavigation = nil
+                preparedChapter = nil
                 ready = false
             }
             library = try await store.library()
@@ -351,8 +370,15 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
               body["readerID"] as? String == revision.uuidString, let index = body["index"] as? Int,
               book.chapters.indices.contains(index) else { return (nil, "Invalid chapter request") }
         let request = revision
+        let prepared = preparedChapter
+        preparedChapter = nil
         do {
-            let chapter = try await store.chapter(at: index, in: book.id)
+            let chapter: ReaderBook.Chapter
+            if let prepared, prepared.id == book.chapters[index].id {
+                chapter = prepared
+            } else {
+                chapter = try await store.chapter(at: index, in: book.id)
+            }
             guard revision == request, let html = chapterHTML(chapter) else { return (nil, "Chapter unavailable") }
             return (html, nil)
         } catch {
@@ -445,6 +471,7 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
 
     private func loadFailed(_ message: String) {
         loadingNavigation = nil
+        preparedChapter = nil
         ready = false
         canRetry = true
         errorMessage = message

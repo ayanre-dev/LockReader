@@ -25,10 +25,17 @@ private struct LibraryView: View {
                     LibraryShelf(reader: reader) { id in
                         Task { if await reader.select(id) { reading = true } }
                     }
-                    if reader.busy { ProgressView("Opening EPUB…") }
                     Button("Lock Screen") { sessionControls = true }
                 }
                 .padding()
+            }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if let message = reader.openingMessage {
+                    ProgressView(message)
+                        .padding(8)
+                        .frame(maxWidth: .infinity)
+                        .background(.bar)
+                }
             }
             .navigationTitle("LockReader")
             .navigationDestination(isPresented: $reading) {

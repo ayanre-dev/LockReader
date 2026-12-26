@@ -42,6 +42,7 @@ public struct ReadingSession: Sendable {
     public let position: ReadingPosition?
     public let bookmarks: [ReadingPosition]
     public let owner: UUID
+    public let preparedChapter: ReaderBook.Chapter?
 }
 
 public actor ReadingStore {
@@ -78,6 +79,7 @@ public actor ReadingStore {
     private var lastSequence: [String: UInt64] = [:]
     private var owners: [String: UUID] = [:]
     private var damagedGenerations: Set<UUID> = []
+    private var checkedInterruptedWrites = false
     private let fs = FileManager.default
 
     public init(directory: URL) { self.directory = directory }
@@ -179,13 +181,18 @@ public actor ReadingStore {
     public func library() throws -> [LibraryEntry] {
         try fs.createDirectory(at: books, withIntermediateDirectories: true)
         let folders = try fs.contentsOfDirectory(at: books, includingPropertiesForKeys: nil)
-        for folder in folders where folder.lastPathComponent.hasPrefix(".deleted-") {
-            do { try fs.removeItem(at: folder) }
-            catch { continue }
-        }
         let bookFolders = folders.filter { !$0.lastPathComponent.hasPrefix(".") }
-        for folder in bookFolders { cleanGenerations(in: folder) }
-        return bookFolders.filter { fs.fileExists(atPath: $0.path) }.map { url in
+        var visible = bookFolders
+        if !checkedInterruptedWrites {
+            for folder in folders where folder.lastPathComponent.hasPrefix(".deleted-") {
+                do { try fs.removeItem(at: folder) }
+                catch { continue } // Retry on the next launch.
+            }
+            for folder in bookFolders { cleanGenerations(in: folder) }
+            visible = bookFolders.filter { fs.fileExists(atPath: $0.path) }
+            checkedInterruptedWrites = true
+        }
+        return visible.map { url in
                 let id = url.lastPathComponent
                 guard let value = try? manifest(id) else {
                     return LibraryEntry(id: id, title: "Unreadable book", coverURL: nil, needsOriginal: false, isReadable: false)
@@ -227,7 +234,7 @@ public actor ReadingStore {
                   let values = try? child.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]),
                   values.isDirectory == true, values.isSymbolicLink == false else { continue }
             do { try fs.removeItem(at: child) }
-            catch { continue } // Retry on the next library scan.
+            catch { continue } // Retry on the next launch or a write to this book.
         }
         if let remaining = try? fs.contentsOfDirectory(atPath: base.path), remaining.isEmpty {
             do { try fs.removeItem(at: base) }
@@ -251,11 +258,12 @@ public actor ReadingStore {
     }
 
     private func resumeSession(_ id: String) throws -> ReadingSession {
-        let book = try manifest(id).book
+        let record = try manifest(id)
+        let book = record.book
         let position = try checkedPosition(for: book)
         let index = position.flatMap { saved in book.chapters.firstIndex { $0.id == saved.chapterID } } ?? 0
-        _ = try chapter(at: index, in: id)
-        return try openSession(id)
+        let prepared = try chapter(at: index, in: record)
+        return try openSession(book, position: position, preparedChapter: prepared)
     }
 
     public func lastReadBook() throws -> ReaderBook? {
@@ -277,14 +285,21 @@ public actor ReadingStore {
 
     public func openSession(_ id: String) throws -> ReadingSession {
         let book = try manifest(id).book
-        let position = try checkedPosition(for: book)
+        return try openSession(book, position: checkedPosition(for: book), preparedChapter: nil)
+    }
+
+    private func openSession(
+        _ book: ReaderBook, position: ReadingPosition?, preparedChapter: ReaderBook.Chapter?
+    ) throws -> ReadingSession {
+        let id = book.id
         let bookmarks = try bookmarks(id)
         if try readWithBackup(LastRead.self, at: selection)?.id != id {
             try update(LastRead(id: id), at: selection)
         }
         let owner = UUID()
         owners[id] = owner
-        return ReadingSession(book: book, position: position, bookmarks: bookmarks, owner: owner)
+        return ReadingSession(book: book, position: position, bookmarks: bookmarks, owner: owner,
+                              preparedChapter: preparedChapter)
     }
 
     public func refreshReaderSession(bookID: String, owner: UUID) throws -> ReadingSession? {
@@ -346,10 +361,13 @@ public actor ReadingStore {
     }
 
     public func chapter(at index: Int, in id: String) throws -> ReaderBook.Chapter {
-        let value = try manifest(id)
+        try chapter(at: index, in: manifest(id))
+    }
+
+    private func chapter(at index: Int, in value: Manifest) throws -> ReaderBook.Chapter {
         guard value.book.chapters.indices.contains(index) else { throw LibraryError.damaged }
         let chapter = value.book.chapters[index]
-        let root = try folder(id).appendingPathComponent(value.generation.uuidString)
+        let root = try folder(value.book.id).appendingPathComponent(value.generation.uuidString)
         do {
             let content = try read(ChapterFiles.self, at: root.appendingPathComponent("chapter-\(index).json"))
             return .init(id: chapter.id, title: chapter.title, html: try content.render(at: root),
@@ -386,7 +404,7 @@ public actor ReadingStore {
             try update(LastRead(id: nil), at: selection)
         }
         // A successful rename removes the book from the library in one filesystem operation.
-        // If cleanup is interrupted, retry it on the next scan.
+        // If cleanup is interrupted, retry it at the next launch.
         do { try fs.removeItem(at: trash) }
         catch { return }
     }

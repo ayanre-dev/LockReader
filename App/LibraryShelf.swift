@@ -1,6 +1,6 @@
 ﻿import ReaderCore
 import SwiftUI
-import UIKit
+import ImageIO
 
 struct LibraryShelf: View {
     @ObservedObject var reader: ReaderController
@@ -53,12 +53,12 @@ struct LibraryShelf: View {
 
 private struct BookCover: View {
     let url: URL?
-    @State private var data: Data?
+    @State private var thumbnail: CGImage?
 
     var body: some View {
         Group {
-            if let data, let cover = UIImage(data: data) {
-                Image(uiImage: cover).resizable().scaledToFit()
+            if let thumbnail {
+                Image(decorative: thumbnail, scale: 3, orientation: .up).resizable().scaledToFit()
             } else {
                 Image(systemName: "book.closed").foregroundStyle(.secondary)
             }
@@ -66,14 +66,23 @@ private struct BookCover: View {
         .frame(width: 44, height: 64)
         .accessibilityHidden(true)
         .task(id: url) {
-            data = nil
+            thumbnail = nil
             guard let url else { return }
-            let result = await Task.detached {
+            let result = await Task.detached(priority: .utility) {
                 guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
-                      size <= 8 * 1024 * 1024 else { return nil as Data? }
-                return try? Data(contentsOf: url)
+                      (1...8 * 1024 * 1024).contains(size),
+                      let source = CGImageSourceCreateWithURL(
+                        url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary
+                      ) else { return nil as CGImage? }
+                let options: [CFString: Any] = [
+                    kCGImageSourceCreateThumbnailFromImageAlways: true,
+                    kCGImageSourceCreateThumbnailWithTransform: true,
+                    kCGImageSourceShouldCacheImmediately: true,
+                    kCGImageSourceThumbnailMaxPixelSize: 192
+                ]
+                return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
             }.value
-            if !Task.isCancelled { data = result }
+            if !Task.isCancelled { thumbnail = result }
         }
     }
 }
