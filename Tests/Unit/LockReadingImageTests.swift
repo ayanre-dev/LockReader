@@ -5,6 +5,34 @@ import XCTest
 @testable import LockReader
 
 final class LockReadingImageTests: XCTestCase {
+    func testFindsImageOnlySpinePagesAndPrefersEarlierOnTie() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = ReadingStore(directory: dir)
+        let book = try EPUB.open(EPUBTests.fixture("M3-SplitChapter"))
+        XCTAssertEqual(book.chapters.count, 5)
+        XCTAssertEqual(book.chapterLinks.count, 2)
+        let middle = try XCTUnwrap(book.chapters.dropFirst(2).first)
+        let last = try XCTUnwrap(book.chapters.last)
+        try await store.saveBook(book)
+        _ = try await store.openSession(book.id)
+
+        for (sequence, entry) in [(middle, 112), (last, 160)].enumerated() {
+            let (chapter, expectedWidth) = entry
+            let position = ReadingPosition(bookID: book.id, chapterID: chapter.id, blockIndex: 0, charOffset: 0)
+            try await store.save(position, sequence: UInt64(sequence + 1))
+            let before = try await store.lockPage()
+            let result = try await store.lockImage(bookID: book.id, deadline: .distantFuture)
+            let image = try XCTUnwrap(result, "An image-only spine page should still be found.")
+            let source = try XCTUnwrap(CGImageSourceCreateWithData(image.thumbnail as CFData, nil))
+            let bitmap = try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))
+            XCTAssertEqual(bitmap.width, expectedWidth)
+            XCTAssertEqual(image.page.lines, before.lines)
+            let saved = await store.loadPosition(for: book)
+            XCTAssertEqual(saved, position)
+        }
+    }
+
     func testChoosesNearestBlockAndNearestInlineImage() throws {
         let files = ChapterFiles(
             html: """

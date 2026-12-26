@@ -21,11 +21,10 @@ FONT = DRM.replace("http://www.w3.org/2001/04/xmlenc#aes128-cbc",
                    "http://www.idpf.org/2008/embedding").replace("chapter1.xhtml", "test.otf")
 
 
-def png():
+def png(width=112, height=64):
     def chunk(name, data):
         return struct.pack(">I", len(data)) + name + data + struct.pack(">I", zlib.crc32(name + data))
 
-    width, height = 112, 64
     pixels = b"".join(b"\0" + bytes([60, 125, 169] * (width // 2) + [234, 178, 92] * (width // 2))
                       for _ in range(height))
     return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">2I5B", width, height, 8, 2, 0, 0, 0))
@@ -38,8 +37,10 @@ def write(archive, name, contents, compressed=True):
     archive.writestr(info, contents)
 
 
-def book(filename, chapters, paragraphs, encryption=None, unsafe_path=None):
+def book(filename, chapters, paragraphs, encryption=None, unsafe_path=None, split_chapter=False):
     manifest = ['<item id="picture" href="picture.png" media-type="image/png"/>']
+    if split_chapter:
+        manifest.append('<item id="wide" href="wide.png" media-type="image/png"/>')
     if encryption == FONT:
         manifest.append('<item id="font" href="test.otf" media-type="font/otf"/>')
     legacy = encryption == FONT
@@ -66,10 +67,15 @@ def book(filename, chapters, paragraphs, encryption=None, unsafe_path=None):
         else:
             links = ''.join(f'<li><a href="chapter{i}.xhtml">目次の章 {i}</a></li>'
                             for i in range(1, chapters + 1))
-            links += '<li><a href="chapter1.xhtml#section-1">同じファイル内の別の章</a></li>'
+            if split_chapter:
+                links = '<li><a href="chapter1.xhtml">Opening</a></li><li><a href="chapter5.xhtml">Closing</a></li>'
+            else:
+                links += '<li><a href="chapter1.xhtml#section-1">同じファイル内の別の章</a></li>'
             write(archive, "OPS/toc.xhtml", f'<html {NS} xmlns:epub="http://www.idpf.org/2007/ops">'
                   f'<head><title>目次</title></head><body><nav epub:type="toc"><ol>{links}</ol></nav></body></html>')
         write(archive, "OPS/picture.png", png())
+        if split_chapter:
+            write(archive, "OPS/wide.png", png(160, 48))
         if encryption:
             write(archive, "META-INF/encryption.xml", encryption)
         if encryption == FONT:
@@ -77,6 +83,17 @@ def book(filename, chapters, paragraphs, encryption=None, unsafe_path=None):
         if unsafe_path:
             write(archive, unsafe_path, "test")
         for chapter in range(1, chapters + 1):
+            if split_chapter:
+                body = {
+                    1: '<p>旅が始まる。</p>',
+                    2: '<figure><img src="picture.png" alt="Earlier illustration"/></figure>',
+                    3: '<p>川沿いを歩いた。</p>',
+                    4: '<figure><img src="wide.png" alt="Later illustration"/></figure>',
+                    5: '<p>夕方に家へ帰った。</p>',
+                }[chapter]
+                write(archive, f"OPS/chapter{chapter}.xhtml",
+                      f'<html {NS}><head><title>Part {chapter}</title></head><body>{body}</body></html>')
+                continue
             body = [f"<h1>第{chapter}章 文字組み</h1>",
                     '<figure><img src="picture.png" alt="青と黄色の見本"/></figure>',
                     '<p><ruby>青空<rp>（</rp><rt>あおぞら</rt><rp>）</rp></ruby>を見上げた。</p>']
@@ -162,3 +179,4 @@ def m2_book():
 
 
 m2_book()
+book("M3-SplitChapter.epub", chapters=5, paragraphs=0, split_chapter=True)
