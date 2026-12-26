@@ -91,6 +91,8 @@ Commit `0aae3db` passed the IPA build, 31 unit tests and one simulator UI test. 
 
 The control row uses SwiftUI's system timer with the session deadline as the pause time so the countdown can reach `0:00` while the app is suspended. The regular finished message can appear when the presentation is refreshed. The app or an activity action ends expired sessions without advancing. Pressing Start again ends the previous activity and requests a new one with the chosen duration at the same reading position. The Lock Screen layout budgets 159 points with a status message. Physical countdown rendering and replacement timing remain phone checks. [Apple timer documentation](https://developer.apple.com/documentation/widgetkit/displaying-dynamic-dates) · [Apple Live Activity layout documentation](https://developer.apple.com/documentation/activitykit/displaying-live-data-with-live-activities)
 
+Commit `b402645` passed the IPA build, 33 unit tests and one simulator UI test. The new tests cover replacing a running session with a one-minute deadline at the same saved position and rejecting expired turns in both directions. The IPA archive, bundle IDs and the timer symbol in the extension binary were verified on Windows. [Green CI](https://github.com/ayanre-dev/LockReader/actions/runs/51925457809) · [IPA](https://github.com/ayanre-dev/LockReader/actions/runs/51925457809/artifacts/17903710667)
+
 ## M0 verification
 
 Windows checks passed for the YAML configuration, Bash workflow syntax and original handoff documents.
