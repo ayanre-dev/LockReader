@@ -8,10 +8,7 @@ import WidgetKit
 struct LockReaderLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: ReadingActivity.self) { context in
-            VStack(alignment: .leading, spacing: 6) {
-                lines(context)
-                controls(context)
-            }
+            lockScreen(context)
             .padding(.horizontal, 14)
             .padding(.vertical, 8)
             .foregroundStyle(.black)
@@ -20,7 +17,7 @@ struct LockReaderLiveActivity: Widget {
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.center) {
-                    lines(context).foregroundStyle(.white)
+                    lines(context, illustration: context.state.imageID.flatMap(loadIllustration)).foregroundStyle(.white)
                 }
                 DynamicIslandExpandedRegion(.bottom) {
                     controls(context).foregroundStyle(.white)
@@ -35,32 +32,72 @@ struct LockReaderLiveActivity: Widget {
         }
     }
 
-    private func lines(_ context: ActivityViewContext<ReadingActivity>) -> some View {
+    @ViewBuilder
+    private func lockScreen(_ context: ActivityViewContext<ReadingActivity>) -> some View {
         let illustration = context.state.imageID.flatMap(loadIllustration)
+        if let illustration, !finished(context) {
+            VStack(alignment: .leading, spacing: 1) {
+                heading(context)
+                HStack(spacing: 8) {
+                    picture(illustration, height: 128)
+                    VStack(spacing: 0) {
+                        HStack(spacing: 0) {
+                            turn(context, forward: false, icon: true)
+                            turn(context, forward: true, icon: true)
+                        }
+                        HStack(spacing: 0) {
+                            imageButton(context)
+                            endButton(context)
+                        }
+                        countdown(context)
+                    }
+                    .font(.system(size: 14, weight: .medium))
+                    .buttonStyle(.plain)
+                }
+                .frame(height: 128)
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 6) {
+                lines(context, illustration: nil)
+                controls(context)
+            }
+        }
+    }
+
+    private func heading(_ context: ActivityViewContext<ReadingActivity>) -> some View {
+        HStack(spacing: 8) {
+            Text(verbatim: context.state.title)
+                .font(.system(size: 12, weight: .semibold))
+                .lineLimit(1)
+            if let challenge = context.state.appGroupChallenge {
+                Spacer(minLength: 0)
+                Text(AppGroupProbe(surface: .activity).check(challenge).message)
+                    .font(.system(size: 11))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+        }
+        .frame(height: 15)
+    }
+
+    private func picture(_ illustration: CGImage, height: CGFloat) -> some View {
+        Image(decorative: illustration, scale: 3, orientation: .up)
+            .resizable()
+            .scaledToFit()
+            .frame(height: height)
+            .frame(maxWidth: .infinity)
+            .clipped()
+            .accessibilityLabel("Book illustration")
+    }
+
+    private func lines(_ context: ActivityViewContext<ReadingActivity>, illustration: CGImage?) -> some View {
         let message = finished(context) ? ReadingActivity.Status.finished.message
             : context.state.imageID != nil && illustration == nil ? ReadingActivity.Status.imageShowFailed.message
             : context.state.status.message
         return VStack(alignment: .leading, spacing: 1) {
-            HStack(spacing: 8) {
-                Text(verbatim: context.state.title)
-                    .font(.system(size: 12, weight: .semibold))
-                    .lineLimit(1)
-                if let challenge = context.state.appGroupChallenge {
-                    Spacer(minLength: 0)
-                    Text(AppGroupProbe(surface: .activity).check(challenge).message)
-                        .font(.system(size: 11))
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                }
-            }
-            .frame(height: 15)
+            heading(context)
             if let illustration {
-                Image(decorative: illustration, scale: 2, orientation: .up)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(height: 62)
-                    .frame(maxWidth: .infinity)
-                    .accessibilityLabel("Book illustration")
+                picture(illustration, height: 62)
             } else {
                 ForEach(Array(context.state.lines.enumerated()), id: \.offset) { row in
                     Text(verbatim: row.element.isEmpty ? "\u{00a0}" : row.element)
@@ -83,41 +120,59 @@ struct LockReaderLiveActivity: Widget {
     }
 
     private func controls(_ context: ActivityViewContext<ReadingActivity>) -> some View {
-        let session = context.attributes.sessionID
-        let expired = finished(context)
-        let canTurn = context.state.status.canTurn
-        let deadline = context.attributes.deadline
+        HStack(spacing: 6) {
+            turn(context, forward: false, icon: false)
+            turn(context, forward: true, icon: false)
+            imageButton(context)
+            Spacer(minLength: 0)
+            countdown(context)
+            endButton(context)
+        }
+        .font(.system(size: 14, weight: .medium))
+        .buttonStyle(.plain)
+    }
+
+    private func turn(_ context: ActivityViewContext<ReadingActivity>, forward: Bool, icon: Bool) -> some View {
+        let label = forward ? "Next" : "Previous"
+        let available = context.state.status.canTurn && (forward ? context.state.hasNext : context.state.hasPrevious)
+        return Button(intent: MoveReadingIntent(sessionID: context.attributes.sessionID, forward: forward)) {
+            Group {
+                if icon { Image(systemName: forward ? "chevron.right" : "chevron.left") }
+                else { Text(label) }
+            }
+            .opacity(available || finished(context) ? 1 : 0.35)
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel(label)
+    }
+
+    private func imageButton(_ context: ActivityViewContext<ReadingActivity>) -> some View {
         let showingImage = context.state.imageID != nil
         let noImage = context.state.imagePresentationVersion != nil && context.state.hasImage == false
-        return HStack(spacing: 6) {
-            Button(intent: MoveReadingIntent(sessionID: session, forward: false)) {
-                Text("Previous").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
-            }
-            .disabled(!expired && (!canTurn || !context.state.hasPrevious))
-            Button(intent: MoveReadingIntent(sessionID: session, forward: true)) {
-                Text("Next").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
-            }
-            .disabled(!expired && (!canTurn || !context.state.hasNext))
-            Button(intent: ToggleReadingImageIntent(sessionID: session)) {
+        return Button(intent: ToggleReadingImageIntent(sessionID: context.attributes.sessionID)) {
                 Image(systemName: showingImage ? "text.alignleft" : "photo")
                     .opacity(noImage ? 0.35 : 1)
                     .frame(minWidth: 44, minHeight: 44)
                     .contentShape(Rectangle())
-            }
-            .accessibilityLabel(showingImage ? "Show text" : "Show image")
-            .accessibilityHint(noImage ? "No image in this book" : "")
-            Spacer(minLength: 0)
-            Text(timerInterval: min(Date(), deadline)...deadline, pauseTime: deadline, countsDown: true)
+        }
+        .accessibilityLabel(showingImage ? "Show text" : "Show image")
+        .accessibilityHint(noImage ? "No image in this book" : "")
+    }
+
+    private func countdown(_ context: ActivityViewContext<ReadingActivity>) -> some View {
+        let deadline = context.attributes.deadline
+        return Text(timerInterval: min(Date(), deadline)...deadline, pauseTime: deadline, countsDown: true)
                 .font(.system(size: 13, weight: .medium).monospacedDigit())
                 .lineLimit(1)
                 .multilineTextAlignment(.trailing)
                 .frame(width: 62, alignment: .trailing)
-            Button(intent: EndReadingIntent(sessionID: session)) {
-                Text("End").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
-            }
+    }
+
+    private func endButton(_ context: ActivityViewContext<ReadingActivity>) -> some View {
+        Button(intent: EndReadingIntent(sessionID: context.attributes.sessionID)) {
+            Text("End").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
         }
-        .font(.system(size: 14, weight: .medium))
-        .buttonStyle(.plain)
     }
 
     private func loadIllustration(_ id: UUID) -> CGImage? {
@@ -127,7 +182,7 @@ struct LockReaderLiveActivity: Widget {
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               let width = properties[kCGImagePropertyPixelWidth] as? Int,
               let height = properties[kCGImagePropertyPixelHeight] as? Int,
-              (1...240).contains(width), (1...124).contains(height) else { return nil }
+              (1...660).contains(width), (1...384).contains(height) else { return nil }
         return CGImageSourceCreateImageAtIndex(source, 0, nil)
     }
 

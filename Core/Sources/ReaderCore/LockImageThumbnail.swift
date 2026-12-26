@@ -17,7 +17,7 @@ enum LockImageThumbnail {
         let turned = (5...8).contains(orientation)
         let displayWidth = Double(turned ? height : width)
         let displayHeight = Double(turned ? width : height)
-        let scale = min(1, 240 / displayWidth, 124 / displayHeight)
+        let scale = min(1, 660 / displayWidth, 384 / displayHeight)
         let maximum = max(1, Int((max(displayWidth, displayHeight) * scale).rounded(.down)))
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -26,7 +26,7 @@ enum LockImageThumbnail {
             kCGImageSourceThumbnailMaxPixelSize: maximum
         ]
         guard let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary),
-              thumbnail.width <= 240, thumbnail.height <= 124,
+              thumbnail.width <= 660, thumbnail.height <= 384,
               let bytes = CFDataCreateMutable(nil, 0),
               let destination = CGImageDestinationCreateWithData(bytes, UTType.png.identifier as CFString, 1, nil)
         else { throw LibraryError.damaged }

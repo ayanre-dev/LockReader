@@ -8,7 +8,7 @@ struct ReadingImageCache {
     }
 
     let probe: AppGroupProbe
-    private let maximumBytes = 256 * 1024
+    private let maximumBytes = 1280 * 1024
     private let keptFiles = 8
 
     func write(_ data: Data) throws -> UUID {
