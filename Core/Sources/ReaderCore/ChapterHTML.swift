@@ -72,7 +72,10 @@ struct ChapterHTML {
     }
 
     private mutating func block(_ markup: String, tag: String, style: String = "") {
-        guard !ReadingText.normalize(markup).isEmpty else { return }
+        // Only test for HTML whitespace here. Normalizing the whole block would also scan embedded images.
+        guard markup.utf8.contains(where: { byte in
+            byte != 0x20 && byte != 0x09 && byte != 0x0A && byte != 0x0C && byte != 0x0D
+        }) else { return }
         blocks.append("<\(tag) data-block=\"\(blocks.count)\"\(style)>\(markup)</\(tag)>")
     }
 
@@ -114,7 +117,9 @@ struct ChapterHTML {
     }
 
     private static func escape(_ value: String) -> String {
-        value.replacingOccurrences(of: "&", with: "&amp;")
+        guard value.utf8.contains(where: { $0 == 0x26 || $0 == 0x3C || $0 == 0x3E || $0 == 0x22 })
+        else { return value }
+        return value.replacingOccurrences(of: "&", with: "&amp;")
             .replacingOccurrences(of: "<", with: "&lt;")
             .replacingOccurrences(of: ">", with: "&gt;")
             .replacingOccurrences(of: "\"", with: "&quot;")

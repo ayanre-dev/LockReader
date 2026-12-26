@@ -1,9 +1,19 @@
 import Foundation
-import ReaderCore
+@testable import ReaderCore
 import XCTest
 @testable import LockReader
 
 final class EPUBTests: XCTestCase {
+    func testWhitespaceAndEscapedTextKeepTheirSanitizedBlocks() throws {
+        let input = #"<body><p> &#xD;&#xA;&#x9; </p><p>&#xA0;</p><p>「猫」 &amp; &lt;x&gt; &quot;</p></body>"#
+        let body = try BookXML.parse(Data(input.utf8))
+        var sanitizer = ChapterHTML { _ in nil }
+        try sanitizer.append(body.children)
+        XCTAssertEqual(sanitizer.blockCount, 2)
+        XCTAssertEqual(sanitizer.html,
+                       "<p data-block=\"0\">\u{00a0}</p><p data-block=\"1\">「猫」 &amp; &lt;x&gt; &quot;</p>")
+    }
+
     static func fixture(_ name: String, extension ext: String = "epub") throws -> URL {
         try XCTUnwrap(Bundle(for: EPUBTests.self).url(forResource: name, withExtension: ext, subdirectory: "Fixtures"))
     }
