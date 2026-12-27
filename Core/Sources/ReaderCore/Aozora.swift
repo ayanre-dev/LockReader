@@ -26,12 +26,18 @@ public struct AozoraWork: Sendable {
     private var address: String { "https://www.aozora.gr.jp/\(path)" }
     var url: URL? { URL(string: address) }
 
-    public static let catalog = [
-        Self(title: "走れメロス", author: "太宰治", path: "cards/000035/files/1567_14913.html"),
-        Self(title: "こころ", author: "夏目漱石", path: "cards/000148/files/773_14560.html"),
-        Self(title: "坊っちゃん", author: "夏目漱石", path: "cards/000148/files/752_14964.html"),
-        Self(title: "銀河鉄道の夜", author: "宮沢賢治", path: "cards/000081/files/456_15050.html")
-    ]
+    private struct CatalogRow: Decodable {
+        let title: String
+        let author: String
+        let path: String
+    }
+
+    public static let catalog: [AozoraWork] = {
+        guard let url = Bundle.module.url(forResource: "AozoraCatalog", withExtension: "json"),
+              let data = try? Data(contentsOf: url),
+              let rows = try? JSONDecoder().decode([CatalogRow].self, from: data) else { return [] }
+        return rows.map { AozoraWork(title: $0.title, author: $0.author, path: $0.path) }
+    }()
 
     static let byteLimit = 2 * 1024 * 1024
 

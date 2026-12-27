@@ -7,6 +7,25 @@ final class AozoraTests: XCTestCase {
         try XCTUnwrap(AozoraWork.catalog.first { $0.title == "銀河鉄道の夜" })
     }
 
+    func testBundledCatalogCoversThousandsOfWorksAndKeepsOriginalIDs() throws {
+        let catalog = AozoraWork.catalog
+        XCTAssertGreaterThan(catalog.count, 2_000)
+        XCTAssertGreaterThan(Set(catalog.map(\.author)).count, 100)
+        let paths = [
+            "走れメロス": "cards/000035/files/1567_14913.html",
+            "こころ": "cards/000148/files/773_14560.html",
+            "坊っちゃん": "cards/000148/files/752_14964.html",
+            "銀河鉄道の夜": "cards/000081/files/456_15050.html"
+        ]
+        for (title, path) in paths {
+            let work = try XCTUnwrap(catalog.first { $0.title == title })
+            XCTAssertEqual(work.path, path)
+        }
+        XCTAssertEqual(Set(catalog.map(\.path)).count, catalog.count)
+        XCTAssertTrue(catalog.contains { $0.title == "羅生門" })
+        XCTAssertTrue(catalog.contains { $0.title == "山月記" })
+    }
+
     private func workData(_ work: AozoraWork) throws -> Data {
         let text = String(repeating: "日本語の読書。", count: 60)
         return try XCTUnwrap("""
@@ -83,6 +102,10 @@ final class AozoraTests: XCTestCase {
         } catch LockReadingError.bookChanged {}
         let oldWrite = try await store.save(first.position, sequence: .max, owner: oldReader.owner)
         XCTAssertFalse(oldWrite)
+
+        let offline = ReadingStore(directory: directory)
+        let fallback = try await offline.shuffleAozora(expected: next.work.id, deadline: deadline)
+        XCTAssertEqual(fallback.position.bookID, first.position.bookID)
     }
 
     func testBadResponsesAndRetryAfterWithoutLiveNetwork() async throws {

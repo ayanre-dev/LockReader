@@ -335,8 +335,12 @@ public actor ReadingStore {
         let selected = try selectedID()
         if let pick = try? readWithBackup(String.self, at: aozoraPick), pick != selected,
            (try? aozoraPage(pick)) != nil { return nil }
-        let uncached = AozoraWork.catalog.filter { $0.id != selected && (try? aozoraPage($0.id)) == nil }
-        return uncached.randomElement().map { AozoraPlan(work: $0, generation: selectionGeneration) }
+        let cached = Set(cachedAozoraIDs())
+        let next = AozoraWork.catalog.shuffled().first { work in
+            let id = work.id
+            return id != selected && !cached.contains(id)
+        }
+        return next.map { AozoraPlan(work: $0, generation: selectionGeneration) }
     }
 
     public func stageAozora(_ book: ReaderBook, for plan: AozoraPlan) throws {
@@ -353,10 +357,9 @@ public actor ReadingStore {
     }
 
     public func canShuffleAozora(excluding id: String) -> Bool {
-        AozoraWork.catalog.contains { work in
-            guard work.id != id, let cached = try? manifest(work.id) else { return false }
-            return cached.book.source == .aozora && !damagedGenerations.contains(cached.generation)
-        }
+        if let pick = try? readWithBackup(String.self, at: aozoraPick), pick != id,
+           isCachedAozora(pick) { return true }
+        return cachedAozoraIDs().contains { $0 != id }
     }
 
     public func shuffleAozora(expected: String?, deadline: Date? = nil) throws -> LockReadingPage {
@@ -388,10 +391,20 @@ public actor ReadingStore {
     private func aozoraCandidate(excluding id: String?) -> LockReadingPage? {
         if let pick = try? readWithBackup(String.self, at: aozoraPick), pick != id,
            let page = try? aozoraPage(pick) { return page }
-        for work in AozoraWork.catalog.shuffled() where work.id != id {
-            if let page = try? aozoraPage(work.id) { return page }
+        for cached in cachedAozoraIDs().shuffled() where cached != id {
+            if let page = try? aozoraPage(cached) { return page }
         }
         return nil
+    }
+
+    private func cachedAozoraIDs() -> [String] {
+        let entries = (try? fs.contentsOfDirectory(at: books, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)) ?? []
+        return entries.map(\.lastPathComponent).filter { isCachedAozora($0) }
+    }
+
+    private func isCachedAozora(_ id: String) -> Bool {
+        guard let cached = try? manifest(id) else { return false }
+        return cached.book.source == .aozora && !damagedGenerations.contains(cached.generation)
     }
 
     private func aozoraPage(_ id: String) throws -> LockReadingPage {

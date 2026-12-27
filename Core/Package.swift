@@ -9,6 +9,6 @@ let package = Package(
         .package(url: "https://github.com/weichsel/ZIPFoundation.git", exact: "0.9.21")
     ],
     targets: [
-        .target(name: "ReaderCore", dependencies: ["ZIPFoundation"])
+        .target(name: "ReaderCore", dependencies: ["ZIPFoundation"], resources: [.process("Resources")])
     ]
 )

@@ -53,7 +53,7 @@ Accept: bad, DRM-protected, huge and duplicate files give a clear message and ne
 
 Stage 3 begins with the App Group check in an iLoader-signed install. After shared access is confirmed, the photo control shows the nearest usable image in the EPUB spine, including image-only pages. An earlier page wins a tie. The photo control stays on the Lock Screen, reports load and display failures, and dims for a book without an image. Tapping the dimmed icon shows “No image in this book”. Toggling back restores the same lines.
 
-**M4 Aozora and Paste Chapter.** Public-domain curated Aozora picks and manual plain-text paste. Both use the shared reader, storage and position. Save and Shuffle work from an authenticated Lock Screen with cached content. Accept with offline and malformed-response tests, Shift_JIS and gaiji checks, paste and append limits, and phone confirmation of cold Lock Screen controls.
+**M4 Aozora and Paste Chapter.** Public-domain picks from the bundled Aozora catalog and manual plain-text paste. Both use the shared reader, storage and position. Save and Shuffle work from an authenticated Lock Screen with cached content. Accept with offline and malformed-response tests, Shift_JIS and gaiji checks, paste and append limits, and phone confirmation of cold Lock Screen controls.
 
 **M6 Polish.** Accessibility labels, storage screen, export/import of library data.
 
