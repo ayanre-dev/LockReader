@@ -48,29 +48,10 @@ Based on a third-party summary of its reader (deepwiki.com/KolbyML/Manatan), not
 - No Apple ID or secrets in the repository.
 
 ## Sources
-`protocol NovelSource { resolve(url); info(id); chapterList(id); chapter(ref); random() }`
-- One file per site. A broken adapter disables only that site.
-- Syosetu: use the official API (api.syosetu.com) for search, rankings and metadata. It does not supply chapter text, which comes from ncode.syosetu.com pages.
-- Kakuyomu: web pages. Its terms (kakuyomu.jp/legal/tos) limit reuse to private use and allow blocking of heavy access.
-- Before writing each adapter, read the site's current terms and robots.txt. If automated reading is disallowed, stop and ask the owner; offer an in-app browser instead. Syosetu's main terms have not been checked yet.
-- One request at a time, at least 2 seconds apart, honest User-Agent. Fetch only the current and next 2 chapters. No bulk downloads. Skip age-restricted sites.
-- Never bypass logins, paywalls or bot checks.
-- Curated seed list (verify each via API): Mushoku Tensei n9669bk, Re:Zero n2267be, That Time I Got Reincarnated as a Slime n6316bn.
-- Prefetch random picks so one is always ready. Avoid recent repeats.
-
-## Failure handling
-| Case | Behaviour |
-|---|---|
-| Offline | Read cache; random uses the prefetched novel or saved books; retry later |
-| Timeout (10 s) or 5xx | Up to 2 retries with backoff, then message with Retry |
-| 429 or 403 | Stop requesting that site, honor Retry-After, cool down; no retry loop |
-| 404 or removed novel | Keep cached chapters, mark unavailable, pick another if random |
-| Page layout changed | Validate title and body; reject empty or implausible text, never cache it over good text, show "site changed" |
-| Captive portal or wrong host | Reject and keep cache |
-| Storage full | Keep position, stop caching, tell the user |
-| Corrupt cache | Discard that item only and refetch |
-| Failure during a lock screen press | Keep current lines, show a short status, never blank |
-| Nothing cached on first run offline | Offer EPUB import |
+- The Aozora allowlist has four public-domain works. Aozora permits copying its expired-copyright files and asks readers to preserve source and editing history. Its robots.txt lists delays for named crawlers. [File usage rules](https://www.aozora.gr.jp/guide/kijyunn.html) ? [robots.txt](https://www.aozora.gr.jp/robots.txt)
+- Download one HTTPS XHTML file at a time. Reject redirects, wrong media types and invalid title, body or credits. Allow 10 seconds per attempt and up to two retries on timeout or server failure. Stop on 403 or 429 and store the Retry-After deadline. Decode Shift_JIS, preserve ruby, render emphasis dots, and show gaiji as Unicode when identified or with their source description. Keep bibliographical credits as a chapter.
+- A single prefetched candidate is kept in the same versioned, atomic book store as EPUBs. Unsaved Aozora works stay off the library shelf. Previously opened works remain available offline. Save adds the current work to the shelf. Shuffle uses a validated local pick. The coordinator serializes the intents, checks the ActivityKit session and deadline, and uses the last submitted book and text. A failed action updates the message while preserving the page.
+- Pasted chapters come from the system text editor. Each chapter has a title and up to 128 KiB of plain text. A pasted book holds up to 16 chapters. Append retains IDs, bookmarks and the saved position. Both sources use the chapter sanitizer and the same stored reading positions as EPUBs.
 
 ## Tests
 M0 tests cover persisted sample changes, ActivityKit content encoding, and the in-app button across relaunch. Confirm the Live Activity button and re-signing on an iPhone. Later milestones cover parsing (ruby, images, odd EPUBs), position round trips, line breaking, the failure table with mocked networking, and corrupt storage recovery.

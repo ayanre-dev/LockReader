@@ -2,7 +2,7 @@
 
 ## Decided features
 **Library and reader (like Apple Books)**
-- Cover grid with progress, for imported DRM-free EPUBs and saved web novels.
+- Cover grid with progress, for imported DRM-free EPUBs and saved Aozora works and pasted books.
 - Full-screen paged reader, inline images, table of contents, search, bookmarks.
 - Black and white themes. Fonts: Mincho, Gothic, Maru Gothic. Text size and line spacing.
 - Vertical (tategaki, right-to-left pages) and horizontal layouts.
@@ -17,13 +17,13 @@
 - Black and white.
 
 **What gets read**
-- An M3 session opens the last-read EPUB. Choose an EPUB in the app before starting a session.
+- A session opens the last-read book. With no selected book, the app tries a random Aozora work.
 - Next at the end of a chapter continues the same book. The last page stays visible at the end.
 - Web sources and random picks belong to M4 and later.
 
-**Web sources**
-- Syosetu first, then Kakuyomu, then Aozora Bunko (mostly older literature). Paste a link to add a novel.
-- Other sites only later, one adapter each.
+**Reading sources**
+- Import a DRM-free EPUB, open a public-domain Aozora pick, or paste a titled plain-text chapter and append to it.
+- Aozora reads one work at a time, with one prefetched work and offline access to cached works. Save adds a pick to the library.
 - Lock screen reading is enough. Do not block Instagram.
 
 ## Platform limits (do not try to work around)
@@ -53,10 +53,7 @@ Accept: bad, DRM-protected, huge and duplicate files give a clear message and ne
 
 Stage 3 begins with the App Group check in an iLoader-signed install. After shared access is confirmed, the photo control shows the nearest usable image in the EPUB spine, including image-only pages. An earlier page wins a tie. The photo control stays on the Lock Screen, reports load and display failures, and dims for a book without an image. Tapping the dimmed icon shows “No image in this book”. Toggling back restores the same lines.
 
-**M4 Web novels.** Syosetu, offline cache, random picks, save.
-Accept: every failure in the table in IMPLEMENTATION.md has a passing test.
-
-**M5 Kakuyomu, then Aozora.** Same acceptance as M4.
+**M4 Aozora and Paste Chapter.** Public-domain curated Aozora picks and manual plain-text paste. Both use the shared reader, storage and position. Save and Shuffle work from an authenticated Lock Screen with cached content. Accept with offline and malformed-response tests, Shift_JIS and gaiji checks, paste and append limits, and phone confirmation of cold Lock Screen controls.
 
 **M6 Polish.** Accessibility labels, storage screen, export/import of library data.
 

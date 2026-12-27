@@ -14,15 +14,17 @@ final class ReaderWebTests: XCTestCase {
         let importStarted = ProcessInfo.processInfo.systemUptime
         let imported = await reader.open(fixture)
         let importTime = ProcessInfo.processInfo.systemUptime - importStarted
+        print(String(format: "EPUB_TIMING import=%.3fs", importTime))
         XCTAssertTrue(imported)
         let book = try XCTUnwrap(reader.book)
         let last = try XCTUnwrap(book.chapters.last)
         XCTAssertEqual(book.chapters.count, 64)
-        let window = try show(reader)
+        let window = try show(reader, makeKey: true)
         defer { window.isHidden = true }
         reader.prepareWebView()
-        try await waitFor { reader.ready }
+        try await waitFor("import-first-page") { reader.ready }
         let firstReadable = ProcessInfo.processInfo.systemUptime - importStarted
+        print(String(format: "EPUB_TIMING firstReadable=%.3fs", firstReadable))
         let importedPage = try await inspect(reader)
         XCTAssertEqual(importedPage["imageLoaded"] as? Bool, true)
 
@@ -30,7 +32,7 @@ final class ReaderWebTests: XCTestCase {
         let selected = await reader.select(book.id)
         XCTAssertTrue(selected)
         reader.prepareWebView()
-        try await waitFor { reader.ready }
+        try await waitFor("reselect-first-page") { reader.ready }
         let bookTime = ProcessInfo.processInfo.systemUptime - start
         let firstPage = try await inspect(reader)
         XCTAssertEqual(firstPage["imageLoaded"] as? Bool, true)
@@ -50,10 +52,10 @@ final class ReaderWebTests: XCTestCase {
         let reopened = ReaderController(directory: directory)
         let resumed = await reopened.restore()
         XCTAssertTrue(resumed)
-        let restoredWindow = try show(reopened)
+        let restoredWindow = try show(reopened, makeKey: true)
         defer { restoredWindow.isHidden = true }
         reopened.prepareWebView()
-        try await waitFor { reopened.ready }
+        try await waitFor("relaunch-saved-page") { reopened.ready }
         let restoreTime = ProcessInfo.processInfo.systemUptime - start
         let restored = try await inspect(reopened)
         XCTAssertEqual((restored["position"] as? [String: Any])?["chapterID"] as? String, last.id)
@@ -360,7 +362,7 @@ final class ReaderWebTests: XCTestCase {
         XCTAssertEqual(styles["image"] as? Bool, true)
     }
     @MainActor
-    private func show(_ reader: ReaderController) throws -> UIWindow {
+    private func show(_ reader: ReaderController, makeKey: Bool = false) throws -> UIWindow {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         window.frame = CGRect(x: 0, y: 0, width: 385, height: 620)
@@ -368,21 +370,22 @@ final class ReaderWebTests: XCTestCase {
         window.rootViewController = host
         host.view.addSubview(reader.webView)
         reader.webView.frame = window.bounds
-        window.isHidden = false
+        if makeKey { window.makeKeyAndVisible() } else { window.isHidden = false }
         return window
     }
 
     @MainActor
-    private func waitFor(_ condition: () -> Bool) async throws {
+    private func waitFor(_ checkpoint: String = "reader state", _ condition: () -> Bool) async throws {
         for _ in 0..<120 {
             if condition() { return }
             try await Task.sleep(for: .milliseconds(100))
         }
-        throw ReaderStateTimeout()
+        throw ReaderStateTimeout(checkpoint: checkpoint)
     }
 
     private struct ReaderStateTimeout: LocalizedError {
-        var errorDescription: String? { "Timed out waiting for the reader state." }
+        let checkpoint: String
+        var errorDescription: String? { "Timed out waiting for \(checkpoint)." }
     }
 
     @MainActor

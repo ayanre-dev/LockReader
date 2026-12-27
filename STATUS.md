@@ -5,9 +5,15 @@
 - **Build to test in iLoader on Windows:** `LockReader-ReaderFixes.ipa` in the repo root, built from `856f480`. Install over the existing build with the same Apple Account. The preceding fully green performance build is `1a54ffe`. The owner confirmed the earlier M3 split-spine image toggle on their iPhone. The taller image, Keep screen awake and preloading builds are awaiting phone checks. [Latest IPA](https://github.com/ayanre-dev/LockReader/actions/runs/52013586144/artifacts/17937436843) · [Last green CI](https://github.com/ayanre-dev/LockReader/actions/runs/52012700043)
 - **CI cutoff:** `ReaderWebTests.testIllustratedEPUBLoadTimings` failed twice with `ReaderStateTimeout`. The latest build still passed signing, 45 of 46 unit tests and its simulator UI test. The preload and sanitizer regressions passed. Both CI attempts are linked under **Reader fixes and Syosetu check**. If asked to resume CI work, diagnose which visible-page checkpoint stalls in WebKit before rerunning. Keep the existing assertions and timeout.
 - **Code to pick up:** `720551c` adds the taller Lock Screen image and side controls. `33c238c` adds the reader-only awake setting. `1a54ffe` removes redundant storage and cover work. `39cc73c` avoids normalizing whole image blocks. `856f480` adds the one-chapter preload in `ReaderController` and `ReadingStore`. It reads off the storage actor, checks the generation on use, and falls back to a foreground load immediately. The illustrated benchmark uses `Tests/Fixtures/M2-Illustrated.epub` and reports `EPUB_TIMING`, `EPUB_STORAGE_TIMING` and `EPUB_UI_TIMING`.
-- **Scope decisions:** Progressive EPUB import remains a proposal. The parser checkpoint was measured, but the latest device-independent first-readable timing is missing because of the simulator timeout. M4 is paused for the owner's decision. The local `IMPLEMENTATION.md` text saying Syosetu scraping is allowed conflicts with the operator's published terms and guidance. Use the primary sources below before considering a revised scope such as official API discovery with browser links.
+- **M4 implementation:** Aozora and Paste Chapter are in separate commits. The four-work allowlist has one prefetched pick, offline Save and Shuffle, source credits, and shared reader storage. Paste is manual and supports append. M4 CI and the phone checks below are pending. Progressive EPUB import remains a proposal.
 
 ### Next phone checks
+
+1. On a test install with no selection, open a random Aozora work. Check its ruby, emphasis, gaiji and credits. Wait for a second pick, enable Airplane Mode, and start a Live Activity.
+2. Swipe away LockReader, authenticate on the Lock Screen, and use **Save**, **Shuffle**, **Previous** and **Next**. Confirm the controls fit within 160 pt in text and image modes, the deadline stays fixed, and unavailable actions explain themselves while the page stays visible. Reopen the app and check the title, shelf and reading position.
+3. Create and append two titled pasted chapters. In Airplane Mode, turn from the first to the second on the Lock Screen, then relaunch and verify the saved place. Try a blank or oversized paste and verify the book is intact.
+
+### Earlier phone checks
 
 1. Show an illustration on the authenticated Lock Screen. Check image sharpness, side controls and countdown fit, then toggle back to the same lines.
 2. Enable **Layout → Keep screen awake**. Check that a visible reading page stays awake and that the library follows the phone's normal Auto-Lock setting.
@@ -152,7 +158,7 @@ On the latest run, the first chapter finished sanitizing in 0.073 s. Whole-book 
 
 Commit `856f480` built an IPA and passed 45 of 46 unit tests and the simulator UI test, including the preload generation and position regression. The illustrated EPUB timing test hit `ReaderStateTimeout` on two builds, so CI is red and retries stopped. Phone checks remain open. [First benchmark timeout](https://github.com/ayanre-dev/LockReader/actions/runs/52013009700) · [Latest CI](https://github.com/ayanre-dev/LockReader/actions/runs/52013586144) · [IPA](https://github.com/ayanre-dev/LockReader/actions/runs/52013586144/artifacts/17937436843)
 
-M4 is paused. Syosetu prohibits automated collection outside its official APIs, which provide metadata and rankings. The chapter host's robots.txt lists crawl delays. Syosetu's developer help explicitly identifies automated collection of chapter text for display or download as a violation. [Terms](https://syosetu.com/site/rule/) · [Developer help](https://syosetu.com/helpcenter/helppage/helppageid/183/) · [Chapter host robots.txt](https://ncode.syosetu.com/robots.txt)
+The owner cancelled Syosetu and Kakuyomu. M4 uses Aozora's public-domain catalog and manual paste. [Aozora file usage rules](https://www.aozora.gr.jp/guide/kijyunn.html)
 
 ## M0 verification
 
