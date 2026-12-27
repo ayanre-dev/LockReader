@@ -193,6 +193,23 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
         } catch { show(error) }
     }
 
+    func pasteChapter(title: String, text: String, to bookID: String?) async -> Bool {
+        guard !busy else { return false }
+        busy = true
+        defer { busy = false }
+        do {
+            await saveCurrentPosition()
+            let session = try await store.addPastedChapter(title: title, text: text, to: bookID, owner: sessionOwner)
+            library = try await store.library()
+            let showingReader = ready || loadingNavigation != nil || canRetry
+            install(session)
+            if showingReader { prepareWebView() }
+            await ReadingActivityCoordinator.refresh(store: store)
+            return true
+        } catch { show(error) }
+        return false
+    }
+
     private func load(_ id: String) async throws {
         install(try await store.openSession(id))
         await ReadingActivityCoordinator.refresh(store: store)

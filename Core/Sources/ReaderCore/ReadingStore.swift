@@ -400,6 +400,33 @@ public actor ReadingStore {
         return try lockPage(in: value)
     }
 
+    public func addPastedChapter(
+        title: String, text: String, to bookID: String?, owner: UUID? = nil
+    ) throws -> ReadingSession {
+        let chapter = try PasteChapter.prepare(title: title, text: text)
+        let book: ReaderBook
+        if let bookID {
+            guard let owner, owners[bookID] == owner, try selectedID() == bookID else {
+                throw PasteChapterError.changedBook
+            }
+            let current = try manifest(bookID)
+            guard current.book.source == .pasted else { throw PasteChapterError.changedBook }
+            guard current.book.chapters.count < PasteChapter.maximumChapters else {
+                throw PasteChapterError.tooManyChapters
+            }
+            let chapters = try current.book.chapters.indices.map { try self.chapter(at: $0, in: current) }
+            book = ReaderBook(id: bookID, title: current.book.title, chapters: chapters + [chapter],
+                              contents: nil, cover: nil, source: .pasted)
+        } else {
+            let id = SHA256.hash(data: Data("Paste:\(UUID().uuidString)".utf8))
+                .map { String(format: "%02x", $0) }.joined()
+            book = ReaderBook(id: id, title: chapter.title, chapters: [chapter],
+                              contents: nil, cover: nil, source: .pasted)
+        }
+        try saveBook(book)
+        return try resumeSession(book.id)
+    }
+
     public func saveBook(_ book: ReaderBook, original: Data? = nil) throws {
         let base = try folder(book.id)
         let pointer = base.appendingPathComponent("manifest.json")

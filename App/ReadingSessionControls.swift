@@ -12,7 +12,7 @@ struct ReadingSessionControls: View {
                 if let title = reader.book?.title {
                     Text(title)
                 } else {
-                    Text("Open an EPUB to start a reading session.")
+                    Text("Open a book to start a reading session.")
                 }
                 Picker("Session length", selection: Binding(
                     get: { reader.lockSessionMinutes },

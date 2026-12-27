@@ -87,7 +87,7 @@ public struct AozoraWork: Sendable {
         var chapters: [ReaderBook.Chapter] = []
         for start in stride(from: 0, to: paragraphs.count, by: 120) {
             let index = chapters.count + 1
-            chapters.append(try Self.chapter(id: "text-\(index)", title: "\(title) · \(index)",
+            chapters.append(try ChapterHTML.chapter(id: "text-\(index)", title: "\(title) · \(index)",
                                              parts: Array(paragraphs[start..<min(start + 120, paragraphs.count)])))
         }
         paragraphs.removeAll()
@@ -100,7 +100,7 @@ public struct AozoraWork: Sendable {
             collect(notes.children)
         }
         flush()
-        chapters.append(try Self.chapter(id: "credits", title: "青空文庫・出典", parts: paragraphs))
+        chapters.append(try ChapterHTML.chapter(id: "credits", title: "青空文庫・出典", parts: paragraphs))
         return ReaderBook(id: id, title: title, chapters: chapters, contents: nil, cover: nil, source: .aozora)
     }
 
@@ -121,11 +121,5 @@ public struct AozoraWork: Sendable {
             return $0
         }
         return .element(copy)
-    }
-
-    static func chapter(id: String, title: String, parts: [BookXML.Part]) throws -> ReaderBook.Chapter {
-        var html = ChapterHTML(image: { _ in nil })
-        try html.append(parts)
-        return ReaderBook.Chapter(id: id, title: title, html: html.html, blockCount: html.blockCount)
     }
 }

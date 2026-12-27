@@ -9,7 +9,7 @@ public enum LockReadingError: LocalizedError, Equatable {
 
     public var errorDescription: String? {
         switch self {
-        case .noBook: "Open an EPUB to read on the Lock Screen."
+        case .noBook: "Open a book to read on the Lock Screen."
         case .bookChanged: "Book changed. Start a new session."
         case .noText: "This book has no readable text."
         case .beginning: "Start of book."

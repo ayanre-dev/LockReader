@@ -15,9 +15,17 @@ private struct LibraryView: View {
     @State private var choosingFile = false
     @State private var reading = false
     @State private var sessionControls = false
+    @State private var pasteDestination: PasteDestination?
+
+    private struct PasteDestination: Identifiable {
+        let id = UUID()
+        let bookID: String?
+    }
 
     private var allowsAozora: Bool {
         ProcessInfo.processInfo.environment["LOCKREADER_OFFLINE_TEST"] != "1"
+            && ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil
+            && NSClassFromString("XCTestCase") == nil
     }
 
     var body: some View {
@@ -29,6 +37,10 @@ private struct LibraryView: View {
                         .disabled(reader.busy)
                     Button("Random Aozora work", systemImage: "shuffle") {
                         Task { if await reader.shuffleAozora() { reading = true } }
+                    }
+                    .disabled(reader.busy)
+                    Button("Paste Chapter", systemImage: "doc.on.clipboard") {
+                        pasteDestination = PasteDestination(bookID: nil)
                     }
                     .disabled(reader.busy)
                     LibraryShelf(reader: reader) { id in
@@ -48,13 +60,18 @@ private struct LibraryView: View {
             }
             .navigationTitle("LockReader")
             .navigationDestination(isPresented: $reading) {
-                ReaderScreen(reader: reader, covered: sessionControls)
+                ReaderScreen(reader: reader, covered: sessionControls || pasteDestination != nil)
                     .toolbar {
                         ToolbarItem(placement: .topBarTrailing) {
                             if reader.book?.source == .aozora {
                                 Menu("Aozora", systemImage: "book") {
                                     Button("Save to Library") { Task { await reader.saveAozora() } }
                                     Button("Shuffle") { Task { _ = await reader.shuffleAozora() } }
+                                }
+                                .disabled(reader.busy)
+                            } else if let book = reader.book, book.source == .pasted {
+                                Button("Append Chapter", systemImage: "plus") {
+                                    pasteDestination = PasteDestination(bookID: book.id)
                                 }
                                 .disabled(reader.busy)
                             }
@@ -69,6 +86,13 @@ private struct LibraryView: View {
         .sheet(isPresented: $sessionControls) {
             ReadingSessionControls(reader: reader)
         }
+        .sheet(item: $pasteDestination, onDismiss: { reader.errorMessage = nil }) { destination in
+            PasteChapterSheet(appending: destination.bookID != nil, reader: reader) { title, text in
+                let opened = await reader.pasteChapter(title: title, text: text, to: destination.bookID)
+                if opened { reading = true }
+                return opened
+            }
+        }
         .fileImporter(isPresented: $choosingFile, allowedContentTypes: [.epub]) { result in
             switch result {
             case .success(let url):
@@ -78,7 +102,7 @@ private struct LibraryView: View {
             }
         }
         .alert("Reader", isPresented: Binding(
-            get: { reader.errorMessage != nil },
+            get: { pasteDestination == nil && reader.errorMessage != nil },
             set: { if !$0 { reader.errorMessage = nil } }
         )) {
             Button("OK") { reader.errorMessage = nil }

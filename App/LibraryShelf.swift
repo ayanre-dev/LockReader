@@ -9,7 +9,7 @@ struct LibraryShelf: View {
 
     var body: some View {
         if reader.library.isEmpty {
-            Text("Import an EPUB to start reading.").foregroundStyle(.secondary)
+            Text("Saved books appear here.").foregroundStyle(.secondary)
         }
         ForEach(reader.library) { entry in
             HStack {

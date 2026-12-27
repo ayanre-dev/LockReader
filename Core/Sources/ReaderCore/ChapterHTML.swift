@@ -42,6 +42,12 @@ struct ChapterHTML {
         publisher = PublisherStyle(stylesheets)
     }
 
+    static func chapter(id: String, title: String, parts: [BookXML.Part]) throws -> ReaderBook.Chapter {
+        var html = ChapterHTML(image: { _ in nil })
+        try html.append(parts)
+        return ReaderBook.Chapter(id: id, title: title, html: html.html, blockCount: html.blockCount)
+    }
+
     mutating func append(_ parts: [BookXML.Part]) throws {
         var pending = ""
         for part in parts {
