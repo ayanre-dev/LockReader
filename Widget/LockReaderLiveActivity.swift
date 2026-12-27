@@ -37,7 +37,7 @@ struct LockReaderLiveActivity: Widget {
         let illustration = context.state.imageID.flatMap(loadIllustration)
         if let illustration, !finished(context) {
             VStack(alignment: .leading, spacing: 1) {
-                heading(context)
+                heading(context, image: true)
                 HStack(spacing: 8) {
                     picture(illustration, height: 128)
                     VStack(spacing: 0) {
@@ -49,7 +49,10 @@ struct LockReaderLiveActivity: Widget {
                             imageButton(context)
                             endButton(context)
                         }
-                        countdown(context)
+                        HStack(spacing: 0) {
+                            aozoraButton(context, save: true)
+                            aozoraButton(context, save: false)
+                        }
                     }
                     .font(.system(size: 14, weight: .medium))
                     .buttonStyle(.plain)
@@ -64,17 +67,19 @@ struct LockReaderLiveActivity: Widget {
         }
     }
 
-    private func heading(_ context: ActivityViewContext<ReadingActivity>) -> some View {
+    private func heading(_ context: ActivityViewContext<ReadingActivity>, image: Bool = false) -> some View {
         HStack(spacing: 8) {
-            Text(verbatim: context.state.title)
+            Text(verbatim: (image ? context.state.status.message : nil) ?? context.state.title)
                 .font(.system(size: 12, weight: .semibold))
                 .lineLimit(1)
+            Spacer(minLength: 0)
             if let challenge = context.state.appGroupChallenge {
-                Spacer(minLength: 0)
                 Text(AppGroupProbe(surface: .activity).check(challenge).message)
                     .font(.system(size: 11))
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
+            } else {
+                countdown(context)
             }
         }
         .frame(height: 15)
@@ -120,12 +125,13 @@ struct LockReaderLiveActivity: Widget {
     }
 
     private func controls(_ context: ActivityViewContext<ReadingActivity>) -> some View {
-        HStack(spacing: 6) {
-            turn(context, forward: false, icon: false)
-            turn(context, forward: true, icon: false)
+        HStack(spacing: 0) {
+            turn(context, forward: false, icon: true)
+            turn(context, forward: true, icon: true)
             imageButton(context)
             Spacer(minLength: 0)
-            countdown(context)
+            aozoraButton(context, save: true)
+            aozoraButton(context, save: false)
             endButton(context)
         }
         .font(.system(size: 14, weight: .medium))
@@ -141,7 +147,7 @@ struct LockReaderLiveActivity: Widget {
                 else { Text(label) }
             }
             .opacity(available || finished(context) ? 1 : 0.35)
-            .frame(minWidth: 44, minHeight: 44)
+            .frame(minWidth: 44, minHeight: 42)
             .contentShape(Rectangle())
         }
         .accessibilityLabel(label)
@@ -153,11 +159,22 @@ struct LockReaderLiveActivity: Widget {
         return Button(intent: ToggleReadingImageIntent(sessionID: context.attributes.sessionID)) {
                 Image(systemName: showingImage ? "text.alignleft" : "photo")
                     .opacity(noImage ? 0.35 : 1)
-                    .frame(minWidth: 44, minHeight: 44)
+                    .frame(minWidth: 44, minHeight: 42)
                     .contentShape(Rectangle())
         }
         .accessibilityLabel(showingImage ? "Show text" : "Show image")
         .accessibilityHint(noImage ? "No image in this book" : "")
+    }
+
+    private func aozoraButton(_ context: ActivityViewContext<ReadingActivity>, save: Bool) -> some View {
+        let available = (save ? context.state.canSave : context.state.canShuffle) == true
+        return Button(intent: AozoraReadingIntent(sessionID: context.attributes.sessionID, save: save)) {
+            Text(save ? "Save" : "Shuffle")
+                .font(.system(size: 12, weight: .medium))
+                .opacity(available && !finished(context) ? 1 : 0.35)
+                .frame(minWidth: 44, minHeight: 42)
+                .contentShape(Rectangle())
+        }
     }
 
     private func countdown(_ context: ActivityViewContext<ReadingActivity>) -> some View {
@@ -171,7 +188,7 @@ struct LockReaderLiveActivity: Widget {
 
     private func endButton(_ context: ActivityViewContext<ReadingActivity>) -> some View {
         Button(intent: EndReadingIntent(sessionID: context.attributes.sessionID)) {
-            Text("End").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+            Text("End").frame(minWidth: 44, minHeight: 42).contentShape(Rectangle())
         }
     }
 

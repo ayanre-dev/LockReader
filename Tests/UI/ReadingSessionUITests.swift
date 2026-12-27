@@ -4,6 +4,7 @@ import XCTest
 final class ReadingSessionUITests: XCTestCase {
     func testLiveActivityControlsAndDurationPersistence() {
         let app = XCUIApplication()
+        app.launchEnvironment["LOCKREADER_OFFLINE_TEST"] = "1"
         let started = ProcessInfo.processInfo.systemUptime
         app.launch()
         XCTAssertTrue(app.buttons["Open EPUB"].waitForExistence(timeout: 5))

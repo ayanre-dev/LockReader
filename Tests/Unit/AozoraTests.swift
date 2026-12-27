@@ -1,0 +1,150 @@
+import Foundation
+import XCTest
+@testable import ReaderCore
+
+final class AozoraTests: XCTestCase {
+    private func railway() throws -> AozoraWork {
+        try XCTUnwrap(AozoraWork.catalog.first { $0.title == "銀河鉄道の夜" })
+    }
+
+    private func workData(_ work: AozoraWork) throws -> Data {
+        let text = String(repeating: "日本語の読書。", count: 60)
+        return try XCTUnwrap("""
+        <html><body><h1 class="title">\(work.title)</h1>
+        <div class="main_text">\(text)<br/><ruby><rb>漢字</rb><rt>かんじ</rt></ruby>
+        <span class="sesame_dot">強調</span><img class="gaiji" src="../../../gaiji/a.png" alt="U+2000B" />
+        <img class="gaiji" src="../../../gaiji/b.png" alt="※（外字の説明）" /><script>bad()</script></div>
+        <div class="bibliographical_information">青空文庫<br/>入力：\(work.author)</div></body></html>
+        """.data(using: .shiftJIS))
+    }
+
+    func testOfficialShiftJISRubyCreditsAndGaijiFallback() throws {
+        let work = try railway()
+        let data = try Data(contentsOf: EPUBTests.fixture("Aozora-456", extension: "html"))
+        let book = try work.parse(data)
+        XCTAssertEqual(book.title, work.title)
+        XCTAssertEqual(book.source, .aozora)
+        XCTAssertTrue(book.chapters.contains { $0.html.contains("<rt>") })
+        let credits = try XCTUnwrap(book.chapters.last)
+        XCTAssertTrue(credits.html.contains("青空文庫"))
+        XCTAssertTrue(credits.html.contains("校正"))
+        XCTAssertTrue(credits.html.contains("456_15050.html"))
+
+        let sample = try work.parse(workData(work))
+        let first = try XCTUnwrap(sample.chapters.first)
+        XCTAssertTrue(first.html.contains("lr-emphasis"))
+        XCTAssertTrue(first.html.contains("𠀋"))
+        XCTAssertTrue(first.html.contains("外字の説明"))
+        XCTAssertFalse(first.html.contains("<img"))
+        XCTAssertFalse(first.html.contains("bad()"))
+    }
+
+    func testColdStoreShuffleSaveTurnAndRejectStaleDownload() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = ReadingStore(directory: directory)
+        let firstPlan = try await store.aozoraPlan()
+        let plan = try XCTUnwrap(firstPlan)
+        try await store.stageAozora(plan.work.parse(workData(plan.work)), for: plan)
+        let first = try await store.shuffleAozora(expected: nil)
+        let nextPlan = try await store.aozoraPlan()
+        let next = try XCTUnwrap(nextPlan)
+        try await store.stageAozora(next.work.parse(workData(next.work)), for: next)
+
+        let cold = ReadingStore(directory: directory)
+        let hidden = try await cold.library()
+        XCTAssertTrue(hidden.isEmpty)
+        let deadline = Date().addingTimeInterval(60)
+        let saved = try await cold.saveAozora(bookID: first.position.bookID, deadline: deadline)
+        XCTAssertTrue(saved)
+        let second = try await cold.shuffleAozora(expected: first.position.bookID, deadline: deadline)
+        XCTAssertEqual(second.position.bookID, next.work.id)
+        let advanced = try await cold.moveOnLockScreen(.next, bookID: next.work.id, deadline: deadline)
+        let reopened = ReadingStore(directory: directory)
+        let resumed = try await reopened.restoreSession()
+        let shelf = try await reopened.library()
+        XCTAssertEqual(resumed?.position, advanced.position)
+        XCTAssertEqual(shelf.map(\.id), [first.position.bookID])
+
+        do {
+            _ = try await cold.shuffleAozora(expected: first.position.bookID, deadline: deadline)
+            XCTFail("An obsolete book accepted a shuffle")
+        } catch LockReadingError.bookChanged {}
+        do {
+            _ = try await cold.saveAozora(bookID: next.work.id, deadline: .distantPast)
+            XCTFail("An expired session saved a pick")
+        } catch LockReadingError.expired {}
+
+        let oldReader = try await store.openSession(first.position.bookID)
+        _ = try await store.shuffleAozora(expected: first.position.bookID)
+        do {
+            try await store.stageAozora(next.work.parse(workData(next.work)), for: next)
+            XCTFail("An old download was installed")
+        } catch LockReadingError.bookChanged {}
+        let oldWrite = try await store.save(first.position, sequence: .max, owner: oldReader.owner)
+        XCTAssertFalse(oldWrite)
+    }
+
+    func testBadResponsesAndRetryAfterWithoutLiveNetwork() async throws {
+        let work = try railway()
+        let clock = Date(timeIntervalSince1970: 1_800_000_000)
+        let download = AozoraDownload(defaultsSuite: UUID().uuidString)
+        let attempts = Requests()
+        let data = try workData(work)
+        let imported = try await download.fetch(work, request: { url in
+            let attempt = await attempts.next()
+            if attempt == 1 { throw URLError(.timedOut) }
+            return .init(status: attempt == 2 ? 503 : 200, url: url, mimeType: "text/html",
+                         retryAfter: nil, data: data)
+        }, sleep: { _ in }, now: { clock })
+        XCTAssertEqual(imported.title, work.title)
+        let count = await attempts.count
+        XCTAssertEqual(count, 3)
+
+        let cases: [(Int, String, Bool, AozoraError)] = [
+            (200, "text/html", false, .invalid),
+            (200, "text/plain", true, .invalid),
+            (200, "text/html", true, .invalid),
+            (404, "text/html", true, .unavailable),
+            (403, "text/html", true, .blocked),
+            (429, "text/html", true, .blocked)
+        ]
+        for (status, type, sameHost, expected) in cases {
+            let suite = UUID().uuidString
+            defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
+            let source = AozoraDownload(defaultsSuite: suite)
+            let counter = Requests()
+            do {
+                _ = try await source.fetch(work, request: { url in
+                    _ = await counter.next()
+                    return .init(status: status, url: sameHost ? url : URL(string: "https://example.org"),
+                                 mimeType: type, retryAfter: "120", data: Data("<html>Sign in</html>".utf8))
+                }, sleep: { _ in }, now: { clock })
+                XCTFail("Accepted invalid response \(status)")
+            } catch let error as AozoraError { XCTAssertEqual(error, expected) }
+            if expected == .blocked {
+                let cold = AozoraDownload(defaultsSuite: suite)
+                do {
+                    _ = try await cold.fetch(work, request: { _ in
+                        _ = await counter.next()
+                        throw URLError(.notConnectedToInternet)
+                    }, sleep: { _ in }, now: { clock.addingTimeInterval(119) })
+                    XCTFail("Retry-After was ignored")
+                } catch AozoraError.blocked {}
+            }
+            let requestCount = await counter.count
+            XCTAssertEqual(requestCount, 1)
+        }
+
+        do {
+            _ = try await download.fetch(work, request: { _ in throw URLError(.notConnectedToInternet) },
+                                         sleep: { _ in }, now: { clock })
+            XCTFail("Offline request unexpectedly succeeded")
+        } catch AozoraError.offline {}
+    }
+
+    private actor Requests {
+        private(set) var count = 0
+        func next() -> Int { count += 1; return count }
+    }
+}

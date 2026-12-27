@@ -1,4 +1,5 @@
 import SwiftUI
+import ReaderCore
 import UniformTypeIdentifiers
 
 @main
@@ -15,6 +16,10 @@ private struct LibraryView: View {
     @State private var reading = false
     @State private var sessionControls = false
 
+    private var allowsAozora: Bool {
+        ProcessInfo.processInfo.environment["LOCKREADER_OFFLINE_TEST"] != "1"
+    }
+
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -22,6 +27,10 @@ private struct LibraryView: View {
                     Button("Open EPUB") { choosingFile = true }
                         .buttonStyle(.borderedProminent)
                         .disabled(reader.busy)
+                    Button("Random Aozora work", systemImage: "shuffle") {
+                        Task { if await reader.shuffleAozora() { reading = true } }
+                    }
+                    .disabled(reader.busy)
                     LibraryShelf(reader: reader) { id in
                         Task { if await reader.select(id) { reading = true } }
                     }
@@ -41,6 +50,15 @@ private struct LibraryView: View {
             .navigationDestination(isPresented: $reading) {
                 ReaderScreen(reader: reader, covered: sessionControls)
                     .toolbar {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            if reader.book?.source == .aozora {
+                                Menu("Aozora", systemImage: "book") {
+                                    Button("Save to Library") { Task { await reader.saveAozora() } }
+                                    Button("Shuffle") { Task { _ = await reader.shuffleAozora() } }
+                                }
+                                .disabled(reader.busy)
+                            }
+                        }
                         ToolbarItem(placement: .topBarLeading) {
                             Button("Lock Screen", systemImage: "lock") { sessionControls = true }
                                 .labelStyle(.iconOnly)
@@ -68,8 +86,15 @@ private struct LibraryView: View {
             Text(reader.errorMessage ?? "")
         }
         .task {
-            if await reader.restore() { reading = true }
+            if await reader.restore() {
+                reading = true
+            } else if allowsAozora, await reader.shuffleAozora() {
+                reading = true
+            }
             await ReadingActivityCoordinator.refresh()
+        }
+        .task(id: scenePhase == .active && allowsAozora && !reader.busy ? reader.book?.id : nil) {
+            if scenePhase == .active && allowsAozora && !reader.busy { await reader.prefetchAozora() }
         }
         .onReceive(NotificationCenter.default.publisher(for: ReadingActivityCoordinator.positionChanged)) { _ in
             Task { await reader.refreshAfterLockScreen() }

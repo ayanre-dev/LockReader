@@ -6,10 +6,16 @@ struct ReadingActivity: ActivityAttributes, Sendable {
     enum Status: String, Codable, Hashable, Sendable {
         case reading, beginning, end, finished, ended, bookChanged, unavailable, imageUnavailable
         case noImage, imageLoadFailed, imageShowFailed
+        case saved, alreadySaved, saveUnavailable, saveFailed, shuffleUnavailable
 
         var message: String? {
             switch self {
             case .reading: nil
+            case .saved: "Saved to Library."
+            case .alreadySaved: "Already saved."
+            case .saveUnavailable: "Save applies to Aozora picks."
+            case .saveFailed: "Could not save this work."
+            case .shuffleUnavailable: "No offline shuffle pick is ready."
             case .beginning: "Start of book."
             case .end: "End of book."
             case .finished: "Session finished."
@@ -37,6 +43,9 @@ struct ReadingActivity: ActivityAttributes, Sendable {
         var hasImage: Bool?
         var imageID: UUID?
         var imagePresentationVersion: Int?
+        var selectedBookID: String?
+        var canSave: Bool?
+        var canShuffle: Bool?
     }
 
     let sessionID: String
@@ -98,6 +107,29 @@ struct EndReadingIntent: LiveActivityIntent {
     func perform() async throws -> some IntentResult {
         #if LOCKREADER_APP
         _ = await ReadingActivityCoordinator.end(sessionID: sessionID)
+        #endif
+        return .result()
+    }
+}
+
+struct AozoraReadingIntent: LiveActivityIntent {
+    static let title: LocalizedStringResource = "Save or shuffle LockReader work"
+    static let openAppWhenRun = false
+
+    @Parameter(title: "Reading session") var sessionID: String
+    @Parameter(title: "Save current work") var save: Bool
+
+    init() {}
+
+    init(sessionID: String, save: Bool) {
+        self.sessionID = sessionID
+        self.save = save
+    }
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        #if LOCKREADER_APP
+        await ReadingActivityCoordinator.aozoraAction(sessionID: sessionID, save: save)
         #endif
         return .result()
     }

@@ -25,7 +25,7 @@ struct ReadingActivityRequest {
     ) async throws {
         guard (1...480).contains(minutes) else { throw StartError.duration }
         let page = try await store.lockPage()
-        let state = content(page)
+        let state = await withAozora(content(page), bookID: page.position.bookID, store: store)
         let attributes = ReadingActivity(
             sessionID: UUID().uuidString, bookID: page.position.bookID,
             deadline: now().addingTimeInterval(TimeInterval(minutes * 60))
@@ -75,8 +75,23 @@ struct ReadingActivityRequest {
     }
 
     static func content(_ page: LockReadingPage) -> ReadingActivity.ContentState {
-        makeContent(title: page.title, lines: page.lines, font: page.font,
-                    hasPrevious: page.hasPrevious, hasNext: page.hasNext, hasImage: page.hasImage)
+        var state = makeContent(title: page.title, lines: page.lines, font: page.font,
+                                hasPrevious: page.hasPrevious, hasNext: page.hasNext, hasImage: page.hasImage)
+        state.selectedBookID = page.position.bookID
+        return state
+    }
+
+    static func withAozora(
+        _ state: ReadingActivity.ContentState, bookID: String, store: ReadingStore
+    ) async -> ReadingActivity.ContentState {
+        var state = state
+        state.canShuffle = await store.canShuffleAozora(excluding: bookID)
+        if (try? await store.book(bookID).source) == .aozora {
+            state.canSave = (try? await store.isSavedAozora(bookID)) == false
+        } else {
+            state.canSave = false
+        }
+        return state
     }
 
     static func makeContent(
@@ -156,10 +171,12 @@ enum ReadingActivityCoordinator {
             await dismissLegacy()
             guard let activity = await current(), activity.attributes.sessionID == sessionID else { return }
             do {
-                let request = ReadingActivityRequest(attributes: activity.attributes)
+                let request = ReadingActivityRequest(attributes: effectiveAttributes(activity))
                 let state = try await request.turn(forward: forward, store: store)
                 NotificationCenter.default.post(name: positionChanged, object: nil)
-                await update(activity, state: state)
+                await update(activity, state: await ReadingActivityRequest.withAozora(
+                    state, bookID: request.attributes.bookID, store: store
+                ))
             } catch LockReadingError.expired {
                 await finish(activity, status: .finished)
             } catch {
@@ -173,8 +190,11 @@ enum ReadingActivityCoordinator {
             await dismissLegacy()
             guard let activity = await current() else { return }
             do {
-                let page = try await store.lockPage(bookID: activity.attributes.bookID)
-                await update(activity, state: ReadingActivityRequest.content(page))
+                let bookID = effectiveAttributes(activity).bookID
+                let page = try await store.lockPage(bookID: bookID)
+                await update(activity, state: await ReadingActivityRequest.withAozora(
+                    ReadingActivityRequest.content(page), bookID: bookID, store: store
+                ))
             } catch {
                 await show(error, in: activity)
             }
@@ -206,10 +226,12 @@ enum ReadingActivityCoordinator {
             guard let activity = await current(), activity.attributes.sessionID == sessionID else { return }
             let current = lastSent[activity.id] ?? activity.content.state
             do {
-                let request = ReadingActivityRequest(attributes: activity.attributes)
+                let request = ReadingActivityRequest(attributes: effectiveAttributes(activity))
                 let cache = ReadingImageCache(probe: AppGroupProbe(surface: .app))
                 let next = try await request.toggleImage(current, store: store, cache: cache)
-                await update(activity, state: next)
+                await update(activity, state: await ReadingActivityRequest.withAozora(
+                    next, bookID: request.attributes.bookID, store: store
+                ))
             } catch LockReadingError.expired {
                 await finish(activity, status: .finished)
             } catch LockReadingError.bookChanged {
@@ -222,6 +244,77 @@ enum ReadingActivityCoordinator {
                 fallback.status = error is ReadingImageCache.Failure ? .imageShowFailed : .imageLoadFailed
                 await update(activity, state: fallback)
             }
+        }
+    }
+
+    private static func effectiveAttributes(_ activity: Activity<ReadingActivity>) -> ReadingActivity {
+        let state = lastSent[activity.id] ?? activity.content.state
+        return ReadingActivity(sessionID: activity.attributes.sessionID,
+                               bookID: state.selectedBookID ?? activity.attributes.bookID,
+                               deadline: activity.attributes.deadline)
+    }
+
+    static func aozoraAction(sessionID: String, save: Bool, store: ReadingStore = .shared) async {
+        await queue.run {
+            guard let activity = await current(), activity.attributes.sessionID == sessionID else { return }
+            let attributes = effectiveAttributes(activity)
+            var state = lastSent[activity.id] ?? activity.content.state
+            do {
+                if save {
+                    let changed = try await store.saveAozora(bookID: attributes.bookID, deadline: attributes.deadline)
+                    state.status = changed ? .saved : .alreadySaved
+                    state.canSave = false
+                } else {
+                    let page = try await store.shuffleAozora(expected: attributes.bookID, deadline: attributes.deadline)
+                    state = await ReadingActivityRequest.withAozora(
+                        ReadingActivityRequest.content(page), bookID: page.position.bookID, store: store
+                    )
+                }
+                await update(activity, state: state)
+                NotificationCenter.default.post(name: positionChanged, object: nil)
+            } catch AozoraError.noPick {
+                state.canShuffle = false
+                state.status = .shuffleUnavailable
+                await update(activity, state: state)
+            } catch AozoraError.notAozora {
+                state.canSave = false
+                state.status = .saveUnavailable
+                await update(activity, state: state)
+            } catch LockReadingError.expired {
+                await finish(activity, status: .finished)
+            } catch LockReadingError.bookChanged {
+                await show(LockReadingError.bookChanged, in: activity)
+            } catch {
+                state.status = save ? .saveFailed : .unavailable
+                await update(activity, state: state)
+            }
+        }
+    }
+
+    static func shuffleAozora(expected: String?, store: ReadingStore) async throws -> String {
+        let result: Result<String, Error> = await queue.run {
+            do {
+                let activity = await current()
+                let page = try await store.shuffleAozora(expected: expected)
+                if let activity, effectiveAttributes(activity).bookID == expected {
+                    await update(activity, state: await ReadingActivityRequest.withAozora(
+                        ReadingActivityRequest.content(page), bookID: page.position.bookID, store: store
+                    ))
+                }
+                return .success(page.position.bookID)
+            } catch {
+                return .failure(error)
+            }
+        }
+        return try result.get()
+    }
+
+    static func refreshAozoraAvailability(store: ReadingStore) async {
+        await queue.run {
+            guard let activity = await current() else { return }
+            let state = lastSent[activity.id] ?? activity.content.state
+            let next = await ReadingActivityRequest.withAozora(state, bookID: effectiveAttributes(activity).bookID, store: store)
+            if next != state { await update(activity, state: next) }
         }
     }
 

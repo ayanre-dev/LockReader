@@ -87,12 +87,23 @@ public actor ReadingStore {
     private var owners: [String: UUID] = [:]
     private var damagedGenerations: Set<UUID> = []
     private var checkedInterruptedWrites = false
+    private var selectionGeneration = UUID()
     private let fs = FileManager.default
 
     public init(directory: URL) { self.directory = directory }
 
     private var books: URL { directory.appendingPathComponent("Books") }
     private var selection: URL { directory.appendingPathComponent("last-read.json") }
+    private var aozoraPick: URL { directory.appendingPathComponent("aozora-pick.json") }
+
+    private func selectedID() throws -> String? { try readWithBackup(LastRead.self, at: selection)?.id }
+
+    private func setSelection(_ id: String?) throws {
+        let previous = try selectedID()
+        guard previous != id else { return }
+        try update(LastRead(id: id), at: selection)
+        selectionGeneration = UUID()
+    }
 
     private func folder(_ id: String) throws -> URL {
         guard id.utf8.count == 64, id.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) })
@@ -199,13 +210,14 @@ public actor ReadingStore {
             visible = bookFolders.filter { fs.fileExists(atPath: $0.path) }
             checkedInterruptedWrites = true
         }
-        return visible.map { url in
+        return visible.compactMap { url -> LibraryEntry? in
                 let id = url.lastPathComponent
                 guard let value = try? manifest(id) else {
                     return LibraryEntry(id: id, title: "Unreadable book", coverURL: nil, needsOriginal: false, isReadable: false)
                 }
+                if value.book.source == .aozora, (try? isSavedAozora(id)) != true { return nil }
                 let cover = value.cover.map { url.appendingPathComponent(value.generation.uuidString).appendingPathComponent($0) }
-                return LibraryEntry(id: id, title: value.book.title, coverURL: cover, needsOriginal: !value.original, isReadable: true)
+                return LibraryEntry(id: id, title: value.book.title, coverURL: cover, needsOriginal: value.book.source == nil && !value.original, isReadable: true)
             }.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
     }
 
@@ -253,7 +265,7 @@ public actor ReadingStore {
         if let saved = try readWithBackup(LastRead.self, at: selection) {
             guard let id = saved.id else { return nil }
             guard fs.fileExists(atPath: try folder(id).path) else {
-                try update(LastRead(id: nil), at: selection)
+                try setSelection(nil)
                 return nil
             }
             return try resumeSession(id)
@@ -300,19 +312,92 @@ public actor ReadingStore {
     ) throws -> ReadingSession {
         let id = book.id
         let bookmarks = try bookmarks(id)
-        if try readWithBackup(LastRead.self, at: selection)?.id != id {
-            try update(LastRead(id: id), at: selection)
-        }
+        try setSelection(id)
         let owner = UUID()
         owners[id] = owner
         return ReadingSession(book: book, position: position, bookmarks: bookmarks, owner: owner,
                               preparedChapter: preparedChapter)
     }
 
-    public func refreshReaderSession(bookID: String, owner: UUID) throws -> ReadingSession? {
-        guard owners[bookID] != owner,
-              try readWithBackup(LastRead.self, at: selection)?.id == bookID else { return nil }
-        return try openSession(bookID)
+    public func refreshReaderSession(bookID: String, owner: UUID, allowBookChange: Bool = false) throws -> ReadingSession? {
+        guard let selected = try selectedID() else { return nil }
+        if selected != bookID { return allowBookChange ? try resumeSession(selected) : nil }
+        guard owners[bookID] != owner else { return nil }
+        return try resumeSession(bookID)
+    }
+
+    public struct AozoraPlan: Sendable {
+        public let work: AozoraWork
+        fileprivate let generation: UUID
+    }
+
+    public func aozoraPlan() throws -> AozoraPlan? {
+        let selected = try selectedID()
+        if let pick = try? readWithBackup(String.self, at: aozoraPick), pick != selected,
+           (try? aozoraPage(pick)) != nil { return nil }
+        let uncached = AozoraWork.catalog.filter { $0.id != selected && (try? aozoraPage($0.id)) == nil }
+        return uncached.randomElement().map { AozoraPlan(work: $0, generation: selectionGeneration) }
+    }
+
+    public func stageAozora(_ book: ReaderBook, for plan: AozoraPlan) throws {
+        try Task.checkCancellation()
+        guard plan.generation == selectionGeneration else { throw LockReadingError.bookChanged }
+        guard book.id == plan.work.id, book.source == .aozora else { throw AozoraError.invalid }
+        if (try? aozoraPage(book.id)) == nil { try saveBook(book) }
+        _ = try aozoraPage(book.id)
+        if (try? readWithBackup(String.self, at: aozoraPick)) != nil {
+            try update(book.id, at: aozoraPick)
+        } else {
+            try write(book.id, at: aozoraPick)
+        }
+    }
+
+    public func canShuffleAozora(excluding id: String) -> Bool {
+        AozoraWork.catalog.contains { work in
+            guard work.id != id, let cached = try? manifest(work.id) else { return false }
+            return cached.book.source == .aozora && !damagedGenerations.contains(cached.generation)
+        }
+    }
+
+    public func shuffleAozora(expected: String?, deadline: Date? = nil) throws -> LockReadingPage {
+        try migrate()
+        if let deadline, Date() >= deadline { throw LockReadingError.expired }
+        let selected = try selectedID()
+        guard selected == expected else { throw LockReadingError.bookChanged }
+        guard let page = aozoraCandidate(excluding: selected) else { throw AozoraError.noPick }
+        if let deadline, Date() >= deadline { throw LockReadingError.expired }
+        try setSelection(page.position.bookID)
+        if let selected { owners[selected] = nil }
+        return page
+    }
+
+    @discardableResult
+    public func saveAozora(bookID: String, deadline: Date? = nil) throws -> Bool {
+        if let deadline, Date() >= deadline { throw LockReadingError.expired }
+        let current = try lockBook(expected: bookID)
+        guard current.book.source == .aozora else { throw AozoraError.notAozora }
+        if try isSavedAozora(bookID) { return false }
+        try update(true, at: try folder(bookID).appendingPathComponent("saved.json"))
+        return true
+    }
+
+    public func isSavedAozora(_ id: String) throws -> Bool {
+        try readWithBackup(Bool.self, at: folder(id).appendingPathComponent("saved.json")) ?? false
+    }
+
+    private func aozoraCandidate(excluding id: String?) -> LockReadingPage? {
+        if let pick = try? readWithBackup(String.self, at: aozoraPick), pick != id,
+           let page = try? aozoraPage(pick) { return page }
+        for work in AozoraWork.catalog.shuffled() where work.id != id {
+            if let page = try? aozoraPage(work.id) { return page }
+        }
+        return nil
+    }
+
+    private func aozoraPage(_ id: String) throws -> LockReadingPage {
+        let value = try manifest(id)
+        guard value.book.source == .aozora else { throw AozoraError.notAozora }
+        return try lockPage(in: value)
     }
 
     public func saveBook(_ book: ReaderBook, original: Data? = nil) throws {
@@ -349,7 +434,7 @@ public actor ReadingStore {
             }
             let metadata = ReaderBook(id: book.id, title: book.title, chapters: book.chapters.map {
                 .init(id: $0.id, title: $0.title, html: "", blockCount: $0.blockCount)
-            }, contents: book.contents, cover: nil)
+            }, contents: book.contents, cover: nil, source: book.source)
             let record = Manifest(book: metadata, generation: generation, original: original != nil,
                                   cover: cover, imageSpineIndices: imageSpineIndices)
             let candidate = root.appendingPathComponent("verified.json")
@@ -436,8 +521,9 @@ public actor ReadingStore {
         catch { throw LibraryError.storage }
         lastSequence[id] = nil
         owners[id] = nil
+        selectionGeneration = UUID()
         if (try? readWithBackup(LastRead.self, at: selection))?.id == id {
-            try update(LastRead(id: nil), at: selection)
+            try setSelection(nil)
         }
         // A successful rename removes the book from the library in one filesystem operation.
         // If cleanup is interrupted, retry it at the next launch.
@@ -539,7 +625,10 @@ public actor ReadingStore {
 
 extension ReadingStore {
     public func lockPage(bookID: String? = nil) throws -> LockReadingPage {
-        let manifest = try lockBook(expected: bookID)
+        try lockPage(in: lockBook(expected: bookID))
+    }
+
+    private func lockPage(in manifest: Manifest) throws -> LockReadingPage {
         let saved = try checkedPosition(for: manifest.book)
         let history = progress(for: manifest.book)?.history ?? LockReadingHistory()
         let window = try currentWindow(in: manifest, saved: saved, limit: history.future.last)
@@ -653,7 +742,7 @@ extension ReadingStore {
         let readable = try library().filter(\.isReadable)
         guard readable.count == 1, let only = readable.first else { throw LockReadingError.noBook }
         if let expected, expected != only.id { throw LockReadingError.bookChanged }
-        try update(LastRead(id: only.id), at: selection)
+        try setSelection(only.id)
         return try manifest(only.id)
     }
 

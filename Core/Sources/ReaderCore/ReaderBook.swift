@@ -6,6 +6,20 @@ public struct ReaderBook: Codable, Sendable {
     public let chapters: [Chapter]
     let contents: [ContentsEntry]?
     let cover: String?
+    public let source: Source?
+
+    public enum Source: String, Codable, Sendable {
+        case aozora, pasted
+    }
+
+    init(id: String, title: String, chapters: [Chapter], contents: [ContentsEntry]?, cover: String?, source: Source? = nil) {
+        self.id = id
+        self.title = title
+        self.chapters = chapters
+        self.contents = contents
+        self.cover = cover
+        self.source = source
+    }
 
     public struct ContentsEntry: Codable, Identifiable, Sendable {
         public let id: Int

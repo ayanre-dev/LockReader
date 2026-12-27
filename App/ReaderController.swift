@@ -143,6 +143,56 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
         return false
     }
 
+    func shuffleAozora() async -> Bool {
+        guard !busy else { return false }
+        busy = true
+        openingMessage = "Opening an Aozora work?"
+        defer {
+            busy = false
+            openingMessage = nil
+        }
+        let expected = book?.id
+        await saveCurrentPosition()
+        do {
+            let id: String
+            do {
+                id = try await ReadingActivityCoordinator.shuffleAozora(expected: expected, store: store)
+            } catch AozoraError.noPick {
+                try await prepareAozoraPick()
+                try Task.checkCancellation()
+                id = try await ReadingActivityCoordinator.shuffleAozora(expected: expected, store: store)
+            }
+            try await load(id)
+            return true
+        } catch is CancellationError {
+            return false
+        } catch { show(error) }
+        return false
+    }
+
+    func prefetchAozora() async {
+        guard book != nil, !busy else { return }
+        do { try await prepareAozoraPick() }
+        catch { return }
+    }
+
+    private func prepareAozoraPick() async throws {
+        guard let plan = try await store.aozoraPlan() else { return }
+        let work = try await AozoraDownload.shared.fetch(plan.work)
+        try Task.checkCancellation()
+        try await store.stageAozora(work, for: plan)
+        await ReadingActivityCoordinator.refreshAozoraAvailability(store: store)
+    }
+
+    func saveAozora() async {
+        guard let book else { return }
+        do {
+            _ = try await store.saveAozora(bookID: book.id)
+            library = try await store.library()
+            await ReadingActivityCoordinator.refreshAozoraAvailability(store: store)
+        } catch { show(error) }
+    }
+
     private func load(_ id: String) async throws {
         install(try await store.openSession(id))
         await ReadingActivityCoordinator.refresh(store: store)
@@ -342,10 +392,13 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
         defer { refreshingLockPosition = false }
         while lockRefreshPending {
             lockRefreshPending = false
-            guard let id = book?.id, let owner = sessionOwner else { continue }
+            guard let id = book?.id, let owner = sessionOwner, !busy else { continue }
             do {
-                let session = try await store.refreshReaderSession(bookID: id, owner: owner)
-                guard let session, book?.id == id, sessionOwner == owner else { continue }
+                let shelf = try await store.library()
+                guard book?.id == id, sessionOwner == owner, !busy else { continue }
+                library = shelf
+                let session = try await store.refreshReaderSession(bookID: id, owner: owner, allowBookChange: true)
+                guard let session, book?.id == id, sessionOwner == owner, !busy else { continue }
                 let displayingReader = ready || loadingNavigation != nil || canRetry
                 install(session)
                 if displayingReader { prepareWebView() }
