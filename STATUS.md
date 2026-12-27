@@ -2,14 +2,14 @@
 
 ## Current handoff
 
-- **Build to test in iLoader:** M4 commit `96e7a32`. GitHub Actions built and signed both bundles, uploaded the re-signable IPA, and passed 51 unit tests and one simulator UI test. Windows verified the IPA archive and both bundle IDs. Install with the same Apple Account to test an in-place upgrade. [Green CI](https://github.com/ayanre-dev/LockReader/actions/runs/52087460073) ? [M4 IPA](https://github.com/ayanre-dev/LockReader/actions/runs/52087460073/artifacts/17966897728)
+- **Build to test in iLoader:** M4 commit `93c65df`. GitHub Actions built and signed both bundles, uploaded the re-signable IPA, and passed 52 unit tests and one simulator UI test. Windows verified the IPA archive, both bundle IDs and its bundled catalog. Install with the same Apple Account to test an in-place upgrade. [Green CI](https://github.com/ayanre-dev/LockReader/actions/runs/52096386720) ? [M4 IPA](https://github.com/ayanre-dev/LockReader/actions/runs/52096386720/artifacts/17971038566)
 - **M4 implementation:** `1fe788f` adds four public-domain Aozora works, one prefetched pick, cached Save and Shuffle intents, and source credits. `0cdd995` adds manual plain-text paste and append. Offline, invalid-response, Retry-After, Shift_JIS, gaiji, paste-limit and cold-store tests passed. Physical cold intents, layout and iLoader signing are pending. The owner previously confirmed the M3 image toggle on their iPhone.
-- **Expanded Aozora catalog:** The bundled official index snapshot expands the random pool to 2,488 public-domain works by 149 authors and retains the original editions and book IDs. CI is pending.
+- **Expanded Aozora catalog:** The bundled official index snapshot expands the random pool to 2,488 public-domain works by 149 authors and retains the original editions and book IDs. The catalog and offline fallback tests passed.
 - **EPUB timings:** The illustrated benchmark passed in M4 after making its simulator window key and adding named checkpoints. The existing assertions and timeout were retained. One sample took 2.975 s to import, 5.809 s from import start to first readable page, 0.605 s to jump to the last illustrated chapter, and 1.731 s to reopen its saved page. The separate storage test measured 3.011 s parsing and 1.080 s saving, and the UI test measured 12.040 s to the library. The two previous timing failures are recorded below. Progressive EPUB import remains a proposal. [M4 timing run](https://github.com/ayanre-dev/LockReader/actions/runs/52087460073)
 
 ### Next phone checks
 
-1. On a test install with no selection, open a random Aozora work. Check its ruby, emphasis, gaiji and credits. Wait for a second pick, enable Airplane Mode, and start a Live Activity.
+1. On a test install with no selection, open a random Aozora work. Shuffle online to try a title beyond the original four. Check its ruby, emphasis, gaiji and credits. Wait for a second pick, enable Airplane Mode, and start a Live Activity.
 2. Swipe away LockReader, authenticate on the Lock Screen, and use **Save**, **Shuffle**, **Previous** and **Next**. Confirm the controls fit within 160 pt in text and image modes, the deadline stays fixed, and unavailable actions explain themselves while the page stays visible. Reopen the app and check the title, shelf and reading position.
 3. Create and append two titled pasted chapters. In Airplane Mode, turn from the first to the second on the Lock Screen, then relaunch and verify the saved place. Try a blank or oversized paste and verify the book is intact.
 
