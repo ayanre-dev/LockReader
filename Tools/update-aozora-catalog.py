@@ -50,6 +50,13 @@ def select_works(rows):
 
         title = entry["作品名"].strip()
         author = f'{entry["姓"].strip()}{entry["名"].strip()}'
+        # Outside Shift_JIS, Aozora headings can substitute a gaiji note for a title character.
+        # Those editions cannot pass the reader's exact title check.
+        try:
+            if title.encode("shift_jis").decode("shift_jis") != title:
+                continue
+        except UnicodeError:
+            continue
         if title and author:
             editions.setdefault((title, author), {"title": title, "author": author, "path": path})
     return list(editions.values())

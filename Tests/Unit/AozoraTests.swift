@@ -21,7 +21,10 @@ final class AozoraTests: XCTestCase {
             let work = try XCTUnwrap(catalog.first { $0.title == title })
             XCTAssertEqual(work.path, path)
         }
-        XCTAssertEqual(Set(catalog.map(\.path)).count, catalog.count)
+        let bundledPaths = Set(catalog.map(\.path))
+        XCTAssertEqual(bundledPaths.count, catalog.count)
+        XCTAssertFalse(bundledPaths.contains("cards/000325/files/2195_25512.html"))
+        XCTAssertFalse(bundledPaths.contains("cards/000317/files/47439_32599.html"))
         XCTAssertTrue(catalog.contains { $0.title == "羅生門" })
         XCTAssertTrue(catalog.contains { $0.title == "山月記" })
     }
