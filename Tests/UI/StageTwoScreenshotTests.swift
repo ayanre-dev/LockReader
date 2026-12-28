@@ -70,9 +70,9 @@ final class StageTwoScreenshotTests: XCTestCase {
         attach("ReaderControls", theme: theme)
 
         layout.tap()
-        let title = app.staticTexts["Reading settings"]
+        let panelTitle = app.staticTexts["Reading settings"]
         let font = app.descendants(matching: .any).matching(identifier: "reader-font").firstMatch
-        require(title, font, app.buttons["Done"], in: app)
+        require(panelTitle, font, app.buttons["Done"], in: app)
         XCTAssertEqual(page.frame, viewport)
         XCTAssertEqual(progress.label, originalPage)
         attach("ReaderPanel", theme: theme)
