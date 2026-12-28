@@ -5,6 +5,13 @@ import XCTest
 @testable import LockReader
 
 final class ReaderWebTests: XCTestCase {
+    @MainActor private static var didWarmUpWebKit = false
+
+    override func setUp() async throws {
+        try await super.setUp()
+        try await warmUpWebKit()
+    }
+
     @MainActor
     func testIllustratedEPUBLoadTimings() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -21,20 +28,8 @@ final class ReaderWebTests: XCTestCase {
         XCTAssertEqual(book.chapters.count, 64)
         let window = try show(reader, makeKey: true)
         defer { window.isHidden = true }
-        let firstPageWaitStarted = ProcessInfo.processInfo.systemUptime
-        reader.prepareWebView()
-        while !reader.ready && ProcessInfo.processInfo.systemUptime - firstPageWaitStarted < 60 {
-            try await Task.sleep(for: .milliseconds(100))
-        }
-        let firstPageChecked = ProcessInfo.processInfo.systemUptime
-        let webView = reader.webView
-        let webViewFinished = !webView.isLoading && webView.estimatedProgress >= 1
-        let elapsed = String(format: "%.3fs", firstPageChecked - firstPageWaitStarted)
-        print("EPUB_TIMING import-first-page wait=\(elapsed) ready=\(reader.ready) "
-              + "webViewFinished=\(webViewFinished) isLoading=\(webView.isLoading) "
-              + "progress=\(webView.estimatedProgress) readerError=\(reader.errorMessage ?? "none")")
-        guard reader.ready else { throw ReaderStateTimeout(checkpoint: "import-first-page") }
-        let firstReadable = firstPageChecked - importStarted
+        try await prepareInitialWebView(reader, checkpoint: "import-first-page")
+        let firstReadable = ProcessInfo.processInfo.systemUptime - importStarted
         print(String(format: "EPUB_TIMING firstReadable=%.3fs", firstReadable))
         let importedPage = try await inspect(reader)
         XCTAssertEqual(importedPage["imageLoaded"] as? Bool, true)
@@ -92,10 +87,7 @@ final class ReaderWebTests: XCTestCase {
 
         let opened = await reader.open(try EPUBTests.fixture("Japanese-Small"))
         XCTAssertTrue(opened)
-        reader.prepareWebView()
-        for _ in 0..<100 where !reader.ready && reader.errorMessage == nil {
-            try await Task.sleep(for: .milliseconds(100))
-        }
+        try await prepareInitialWebView(reader) { reader.ready || reader.errorMessage != nil }
         guard reader.ready else {
             XCTFail(reader.errorMessage ?? "Foliate did not finish opening the chapter.")
             return
@@ -141,8 +133,7 @@ final class ReaderWebTests: XCTestCase {
         defer { window.isHidden = true }
         let opened = await reader.open(try EPUBTests.fixture("Reader-Review"))
         XCTAssertTrue(opened)
-        reader.prepareWebView()
-        try await waitFor { reader.ready }
+        try await prepareInitialWebView(reader)
         let view = try await inspect(reader)
         XCTAssertEqual(view["imageLoaded"] as? Bool, true)
 
@@ -198,8 +189,7 @@ final class ReaderWebTests: XCTestCase {
         defer { window.isHidden = true }
         let opened = await reader.open(try EPUBTests.fixture("Reader-Review"))
         XCTAssertTrue(opened)
-        reader.prepareWebView()
-        try await waitFor { reader.canRetry }
+        try await prepareInitialWebView(reader) { reader.canRetry }
         XCTAssertFalse(reader.ready)
 
         reader.prepareWebView()
@@ -232,8 +222,7 @@ final class ReaderWebTests: XCTestCase {
         defer { window.isHidden = true }
         let opened = await reader.open(try EPUBTests.fixture("Reader-Review"))
         XCTAssertTrue(opened)
-        reader.prepareWebView()
-        try await waitFor { reader.ready }
+        try await prepareInitialWebView(reader)
 
         let location = ReadingPosition(bookID: try XCTUnwrap(reader.book?.id),
                                        chapterID: "ch1", blockIndex: 44, charOffset: 0)
@@ -278,8 +267,7 @@ final class ReaderWebTests: XCTestCase {
         defer { window.isHidden = true }
         let opened = await reader.open(try EPUBTests.fixture("Reader-Review"))
         XCTAssertTrue(opened)
-        reader.prepareWebView()
-        try await waitFor { reader.ready }
+        try await prepareInitialWebView(reader)
 
         let initialPage = try XCTUnwrap(reader.pageNumber)
         let selection = try await reader.webView.callAsyncJavaScript(
@@ -325,8 +313,7 @@ final class ReaderWebTests: XCTestCase {
         defer { window.isHidden = true }
         let opened = await reader.open(try EPUBTests.fixture("M2-Illustrated"))
         XCTAssertTrue(opened)
-        reader.prepareWebView()
-        try await waitFor { reader.ready }
+        try await prepareInitialWebView(reader)
         let results = try await reader.search("探索語")
         let target = try XCTUnwrap(results.first?.position)
         await reader.jump(to: target.chapterID, blockIndex: target.blockIndex, charOffset: target.charOffset)
@@ -381,8 +368,7 @@ final class ReaderWebTests: XCTestCase {
         XCTAssertTrue(imported)
         let window = try show(reader, makeKey: true)
         defer { window.isHidden = true }
-        reader.prepareWebView()
-        try await waitFor("opening theme test") { reader.ready }
+        try await prepareInitialWebView(reader, checkpoint: "opening theme test")
 
         let initial = try await inspect(reader)
         _ = try await reader.webView.callAsyncJavaScript("""
@@ -411,15 +397,70 @@ final class ReaderWebTests: XCTestCase {
 
     @MainActor
     private func show(_ reader: ReaderController, makeKey: Bool = false) throws -> UIWindow {
+        try show(reader.webView, makeKey: makeKey)
+    }
+
+    @MainActor
+    private func show(_ webView: WKWebView, makeKey: Bool) throws -> UIWindow {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         window.frame = CGRect(x: 0, y: 0, width: 385, height: 620)
         let host = UIViewController()
         window.rootViewController = host
-        host.view.addSubview(reader.webView)
-        reader.webView.frame = window.bounds
+        host.view.addSubview(webView)
+        webView.frame = window.bounds
         if makeKey { window.makeKeyAndVisible() } else { window.isHidden = false }
         return window
+    }
+
+    @MainActor
+    private func warmUpWebKit() async throws {
+        guard !Self.didWarmUpWebKit else { return }
+        Self.didWarmUpWebKit = true
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        let webView = WKWebView(frame: .zero, configuration: configuration)
+        let window = try show(webView, makeKey: false)
+        defer { window.isHidden = true }
+
+        let started = ProcessInfo.processInfo.systemUptime
+        let navigation = webView.loadHTMLString("<!doctype html><p>WebKit warm-up</p>", baseURL: nil)
+        defer { logInitialLoad("warm-up", started: started, webView: webView) }
+        if navigation != nil {
+            try await pollInitialLoad(started: started) { !webView.isLoading && webView.estimatedProgress >= 1 }
+        }
+    }
+
+    @MainActor
+    private func prepareInitialWebView(
+        _ reader: ReaderController, checkpoint: String = #function, until: (() -> Bool)? = nil
+    ) async throws {
+        let finished = until ?? { reader.ready }
+        let started = ProcessInfo.processInfo.systemUptime
+        reader.prepareWebView()
+        defer {
+            logInitialLoad(checkpoint, started: started, webView: reader.webView,
+                           ready: reader.ready, error: reader.errorMessage)
+        }
+        try await pollInitialLoad(started: started) { finished() || reader.errorMessage != nil }
+        guard finished() else { throw ReaderStateTimeout(checkpoint: "\(checkpoint) initial web view load") }
+    }
+
+    @MainActor
+    private func pollInitialLoad(started: TimeInterval, until finished: () -> Bool) async throws {
+        while !finished() && ProcessInfo.processInfo.systemUptime - started < 60 {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+    }
+
+    @MainActor
+    private func logInitialLoad(_ checkpoint: String, started: TimeInterval, webView: WKWebView,
+                                ready: Bool? = nil, error: String? = nil) {
+        let elapsed = String(format: "%.3fs", ProcessInfo.processInfo.systemUptime - started)
+        let webViewFinished = !webView.isLoading && webView.estimatedProgress >= 1
+        print("WEBKIT_INITIAL_LOAD \(checkpoint) wait=\(elapsed) webViewFinished=\(webViewFinished) "
+              + "isLoading=\(webView.isLoading) progress=\(webView.estimatedProgress) "
+              + "readerReady=\(ready.map { String($0) } ?? "n/a") readerError=\(error ?? "none")")
     }
 
     @MainActor
