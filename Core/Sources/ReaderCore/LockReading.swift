@@ -24,6 +24,7 @@ public struct LockReadingPage: Sendable {
     public let position: ReadingPosition
     public let title: String
     public let font: String
+    public let theme: ReaderTheme
     public let lines: [String]
     public let hasPrevious: Bool
     public let hasNext: Bool

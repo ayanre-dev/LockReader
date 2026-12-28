@@ -128,7 +128,7 @@ final class LibraryTests: XCTestCase {
         settings.fontSize = 14
         settings.spacing = 2.2
         settings.font = "Gothic"
-        settings.dark = true
+        settings.theme = .black
         try await store.saveSettings(settings)
         try await store.saveBook(imported.book, original: imported.original)
         do {

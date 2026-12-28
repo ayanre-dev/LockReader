@@ -327,7 +327,7 @@ final class ReaderWebTests: XCTestCase {
         settings.fontSize = 24
         settings.font = "Gothic"
         settings.spacing = 2.2
-        settings.dark = true
+        settings.theme = .black
         await reader.layout(settings)
         await reader.saveCurrentPosition()
 
@@ -361,6 +361,43 @@ final class ReaderWebTests: XCTestCase {
         XCTAssertEqual(styles["orientation"] as? String, "sideways")
         XCTAssertEqual(styles["image"] as? Bool, true)
     }
+    @MainActor
+    func testThemeChangesChapterColorsWithoutReplacingThePage() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let reader = ReaderController(directory: directory)
+        let imported = await reader.open(try EPUBTests.fixture("Japanese-Small"))
+        XCTAssertTrue(imported)
+        let window = try show(reader, makeKey: true)
+        defer { window.isHidden = true }
+        reader.prepareWebView()
+        try await waitFor("opening theme test") { reader.ready }
+
+        let initial = try await inspect(reader)
+        _ = try await reader.webView.callAsyncJavaScript("""
+            document.querySelector("foliate-paginator").getContents()[0].doc.documentElement.dataset.testPage = "same";
+            """, arguments: [:], in: nil, contentWorld: .page)
+        for (theme, paper, ink, selection) in [
+            (ReaderTheme.black, "rgb(23, 23, 23)", "rgb(237, 237, 237)", "rgb(190, 190, 190)"),
+            (.white, "rgb(255, 255, 255)", "rgb(23, 23, 23)", "rgb(214, 214, 214)"),
+            (.sepia, "rgb(243, 231, 208)", "rgb(53, 39, 28)", "rgb(215, 188, 148)")
+        ] {
+            await reader.setTheme(theme)
+            let result = try await reader.webView.callAsyncJavaScript("""
+                const doc = document.querySelector("foliate-paginator").getContents()[0].doc;
+                const style = doc.defaultView.getComputedStyle(doc.body);
+                const selection = doc.defaultView.getComputedStyle(doc.body, "::selection");
+                return [style.backgroundColor, style.color, style.caretColor, selection.backgroundColor,
+                        doc.documentElement.dataset.testPage];
+                """, arguments: [:], in: nil, contentWorld: .page)
+            let values = try XCTUnwrap(result as? [String])
+            XCTAssertEqual(values, [paper, ink, ink, selection, "same"])
+            let after = try await inspect(reader)
+            XCTAssertEqual(after["page"] as? Int, initial["page"] as? Int)
+            XCTAssertEqual(after["pages"] as? Int, initial["pages"] as? Int)
+        }
+    }
+
     @MainActor
     private func show(_ reader: ReaderController, makeKey: Bool = false) throws -> UIWindow {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)

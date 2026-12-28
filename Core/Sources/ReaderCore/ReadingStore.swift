@@ -17,7 +17,21 @@ public struct ReaderSettings: Codable, Equatable, Sendable {
     public var fontSize = 20
     public var spacing = 1.8
     public var font = "Mincho"
-    public var dark = false
+    private var dark = false
+    private var chosenTheme: ReaderTheme?
+
+    public var theme: ReaderTheme {
+        get { chosenTheme ?? (dark ? .black : .white) }
+        set {
+            chosenTheme = newValue
+            dark = newValue == .black
+        }
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case vertical, fontSize, spacing, font, dark, lockSessionMinutes, keepScreenAwake
+        case chosenTheme = "theme"
+    }
     public var lockSessionMinutes: Int?
     public var keepScreenAwake: Bool?
     public init() {}
@@ -973,8 +987,9 @@ extension ReadingStore {
     private func lockPage(
         _ window: LockWindow, in manifest: Manifest, history: LockReadingHistory
     ) throws -> LockReadingPage {
-        LockReadingPage(
-            position: window.page.start, title: manifest.book.title, font: try settings().font,
+        let preferences = try settings()
+        return LockReadingPage(
+            position: window.page.start, title: manifest.book.title, font: preferences.font, theme: preferences.theme,
             lines: window.page.lines,
             hasPrevious: !history.past.isEmpty || window.chapter > 0 || window.first != window.page.start,
             hasNext: !history.future.isEmpty || window.page.next != nil || window.chapter < manifest.book.chapters.count - 1,

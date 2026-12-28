@@ -68,6 +68,7 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
             messages, contentWorld: .page, name: "reader"
         )
         let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 620), configuration: configuration)
+        configureAppearance(of: webView, theme: settings.theme)
         webView.navigationDelegate = self
         webView.scrollView.isScrollEnabled = false
         webView.scrollView.contentInsetAdjustmentBehavior = .never
@@ -318,6 +319,7 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
         canRetry = false
         errorMessage = nil
         do {
+            configureAppearance(of: webView, theme: settings.theme)
             let source = try shell()
             guard let navigation = webView.loadHTMLString(source, baseURL: nil) else {
                 loadFailed("Could not open the reader. Try again.")
@@ -458,6 +460,43 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
         }
     }
 
+    func setTheme(_ theme: ReaderTheme) async {
+        guard !busy, settings.theme != theme else { return }
+        busy = true
+        defer { busy = false }
+        var next = settings
+        next.theme = theme
+        do {
+            try await store.saveSettings(next)
+            settings = next
+            if ready || loadingNavigation != nil { configureAppearance(of: webView, theme: theme) }
+            if ready {
+                do { try await setWebPalette(theme) }
+                catch { loadFailed("Could not update the theme. Try reopening the page.") }
+            }
+            await ReadingActivityCoordinator.refreshTheme(store: store)
+        } catch { show(error) }
+    }
+
+    private func configureAppearance(of view: WKWebView, theme: ReaderTheme) {
+        view.tintColor = UIColor(theme.ink)
+        view.backgroundColor = UIColor(theme.paper)
+        view.underPageBackgroundColor = UIColor(theme.paper)
+    }
+
+    private func webPalette(_ theme: ReaderTheme) -> [String: String] {
+        func hex(_ rgb: UInt32) -> String { String(format: "#%06x", rgb) }
+        return ["paper": hex(theme.paperRGB), "ink": hex(theme.inkRGB),
+                "selection": hex(theme.selectionRGB), "selectedInk": hex(theme.selectedInkRGB)]
+    }
+
+    private func setWebPalette(_ theme: ReaderTheme) async throws {
+        _ = try await webView.callAsyncJavaScript(
+            "return await LockReader.setPalette(palette)", arguments: ["palette": webPalette(theme)],
+            in: nil, contentWorld: .page
+        )
+    }
+
     func layout(_ next: ReaderSettings) async {
         guard ready, !busy else { return }
         busy = true
@@ -470,6 +509,7 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
             )
             guard revision == request else { return }
             settings = next
+            configureAppearance(of: webView, theme: next.theme)
             try await store.saveSettings(next)
             await ReadingActivityCoordinator.refresh(store: store)
         } catch {
@@ -481,7 +521,7 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
 
     private func styleOptions(_ value: ReaderSettings) -> [String: Any] {
         ["vertical": value.vertical, "fontSize": value.fontSize, "spacing": value.spacing,
-         "font": value.font, "dark": value.dark]
+         "font": value.font, "palette": webPalette(value.theme)]
     }
     @discardableResult
     private func command(_ source: String, arguments: [String: Any]) async -> Bool {
@@ -574,6 +614,7 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard let book, let navigation, navigation === loadingNavigation, !ready else { return }
+        let openingTheme = settings.theme
         var options = styleOptions(settings)
         options["bookID"] = book.id
         options["readerID"] = revision.uuidString
@@ -591,6 +632,8 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
                     "return await LockReader.open(options, saved)",
                     arguments: ["options": options, "saved": saved], in: nil, contentWorld: .page
                 )
+                guard navigation === loadingNavigation else { return }
+                if openingTheme != settings.theme { try await setWebPalette(settings.theme) }
                 guard navigation === loadingNavigation else { return }
                 loadingNavigation = nil
                 ready = true
@@ -669,7 +712,7 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
             content="default-src 'none'; script-src 'nonce-\(nonce)'; style-src 'unsafe-inline'; frame-src blob:; img-src data: blob:">
             <style>
               html, body, #reader, foliate-paginator { width: 100%; height: 100%; margin: 0; }
-              html, body { overflow: hidden; background: white; }
+              html, body { overflow: hidden; background: \(webPalette(settings.theme)["paper"] ?? "#ffffff"); }
               foliate-paginator { display: block; }
             </style></head><body><main id="reader"></main>
             <script nonce="\(nonce)">\(foliate)</script>

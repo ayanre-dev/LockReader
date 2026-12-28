@@ -48,8 +48,10 @@ struct ReaderScreen: View {
             .padding(.vertical, 8)
             .disabled(!reader.ready || reader.busy)
         }
+        .background(reader.settings.theme.paper)
         .navigationTitle(reader.book?.title ?? "EPUB")
         .navigationBarTitleDisplayMode(.inline)
+        .readingNavigationBar(reader.settings.theme)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu("Chapters") {
@@ -82,7 +84,7 @@ struct ReaderScreen: View {
                         Button("Standard") { change { $0.spacing = 1.8 } }
                         Button("Wide") { change { $0.spacing = 2.2 } }
                     }
-                    Button(reader.settings.dark ? "Light theme" : "Dark theme") { change { $0.dark.toggle() } }
+                    Menu("Theme") { ReaderThemeOptions(reader: reader) }
                     Toggle("Keep screen awake", isOn: Binding(
                         get: { reader.settings.keepScreenAwake == true },
                         set: { enabled in Task { await reader.setKeepScreenAwake(enabled) } }
@@ -115,7 +117,7 @@ struct ReaderScreen: View {
             .buttonStyle(.bordered)
             .padding(.horizontal)
             .padding(.bottom, 4)
-            .background(.bar)
+            .background(reader.settings.theme.surface)
             .disabled(!reader.ready || reader.busy)
         }
         .sheet(item: $sheet) { ReaderNavigationSheet(reader: reader, mode: $0) }

@@ -13,8 +13,11 @@ struct PasteChapterSheet: View {
         NavigationStack {
             Form {
                 TextField("Chapter title", text: $title)
+                    .listRowBackground(reader.settings.theme.surface)
                 Section("Chapter text") {
                     TextEditor(text: $text)
+                        .scrollContentBackground(.hidden)
+                        .background(reader.settings.theme.surface)
                         .frame(minHeight: 180)
                         .accessibilityLabel("Chapter text")
                     Text("Up to 128 KiB per chapter and 16 chapters per book.")
@@ -24,10 +27,14 @@ struct PasteChapterSheet: View {
                             .foregroundStyle(.red)
                     }
                 }
+                .listRowBackground(reader.settings.theme.surface)
             }
+            .scrollContentBackground(.hidden)
+            .background(reader.settings.theme.paper)
             .disabled(saving)
             .navigationTitle(appending ? "Append Chapter" : "Paste Chapter")
             .navigationBarTitleDisplayMode(.inline)
+            .readingNavigationBar(reader.settings.theme)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") {
@@ -50,5 +57,6 @@ struct PasteChapterSheet: View {
             }
             .interactiveDismissDisabled(saving)
         }
+        .readingPresentation(reader.settings.theme)
     }
 }

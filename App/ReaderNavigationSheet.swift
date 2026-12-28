@@ -26,7 +26,9 @@ struct ReaderNavigationSheet: View {
                         if let message { Text(message).foregroundStyle(.secondary) }
                         List(hits) { hit in
                             Button(hit.excerpt) { jump(hit.position) }
+                                .listRowBackground(reader.settings.theme.surface)
                         }
+                        .scrollContentBackground(.hidden)
                     }
                     .task(id: query) {
                         hits = []
@@ -45,17 +47,24 @@ struct ReaderNavigationSheet: View {
                     }
                 case .bookmarks:
                     List {
-                        if reader.bookmarks.isEmpty { Text("No bookmarks yet.") }
-                        ForEach(reader.bookmarks, id: \.self) { mark in
-                            Button(title(mark)) { jump(mark) }
+                        Group {
+                            if reader.bookmarks.isEmpty { Text("No bookmarks yet.") }
+                            ForEach(reader.bookmarks, id: \.self) { mark in
+                                Button(title(mark)) { jump(mark) }
+                            }
                         }
+                        .listRowBackground(reader.settings.theme.surface)
                     }
+                    .scrollContentBackground(.hidden)
                 }
             }
+            .background(reader.settings.theme.paper)
             .navigationTitle(mode == .search ? "Search" : "Bookmarks")
             .navigationBarTitleDisplayMode(.inline)
+            .readingNavigationBar(reader.settings.theme)
             .toolbar { Button("Done") { dismiss() } }
         }
+        .readingPresentation(reader.settings.theme)
     }
 
     private func title(_ mark: ReadingPosition) -> String {

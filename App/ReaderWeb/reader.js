@@ -29,15 +29,17 @@
         const spacing = Number(configuration.spacing ?? 1.8);
         if (![1.4, 1.8, 2.2].includes(spacing)) throw new Error("Invalid spacing");
         const font = { Mincho: "serif", Gothic: "sans-serif", Rounded: "'Hiragino Maru Gothic ProN', sans-serif" }[configuration.font] ?? "serif";
-        const foreground = configuration.dark ? "#ededed" : "#171717";
-        const background = configuration.dark ? "#171717" : "#fff";
         // The app supplies the chosen size; mobile WebKit must not inflate it per block.
         return `html {
             writing-mode: ${vertical ? "vertical-rl" : "horizontal-tb"};
             -webkit-text-size-adjust: none;
             text-size-adjust: none;
+            ${paletteProperties()}
         }
-        body { margin: 0; color: ${foreground}; background: ${background}; font: ${size}px/${spacing} ${font}; }
+        body { margin: 0; color: var(--lr-ink); background: var(--lr-paper); font: ${size}px/${spacing} ${font}; }
+        a { color: var(--lr-ink); }
+        ::selection { background: var(--lr-selection); color: var(--lr-selectedInk); }
+        html { caret-color: var(--lr-ink); -webkit-tap-highlight-color: var(--lr-selection); }
         p { margin: 0 0 .85em 0; }
         figure { margin: 0; break-inside: avoid; }
         ruby { ruby-position: over; }
@@ -69,7 +71,24 @@
         reportPage();
     }
 
-    function section(index, style) {
+    const fallbackPalette = { paper: "#ffffff", ink: "#171717", selection: "#d6d6d6", selectedInk: "#171717" };
+
+    function palette() {
+        return Object.entries(fallbackPalette).map(([name, fallback]) => {
+            const value = configuration.palette?.[name];
+            return [`--lr-${name}`, /^#[0-9a-f]{6}$/i.test(value ?? "") ? value : fallback];
+        });
+    }
+
+    function paletteProperties() {
+        return palette().map(([name, value]) => `${name}: ${value};`).join(" ");
+    }
+
+    function paintPalette(doc) {
+        for (const [name, value] of palette()) doc.documentElement.style.setProperty(name, value);
+    }
+
+    function section(index) {
         let url;
         return {
             async load() {
@@ -82,7 +101,7 @@
                 }
                 const document = `<!doctype html><html lang="ja"><head><meta charset="utf-8">
                     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:">
-                    <style>${style}</style></head><body>${readingMarkup(html)}</body></html>`;
+                    <style>${settings()}</style></head><body>${readingMarkup(html)}</body></html>`;
                 url = URL.createObjectURL(new Blob([document], { type: "text/html;charset=utf-8" }));
                 return url;
             },
@@ -160,9 +179,9 @@
             if (paginator.getContents().length) paginator.destroy();
             paginator.remove();
         }
-        const style = settings();
-        document.documentElement.style.background = configuration.dark ? "#171717" : "#fff";
-        document.body.style.background = document.documentElement.style.background;
+        paintPalette(document);
+        document.documentElement.style.background = "var(--lr-paper)";
+        document.body.style.background = "var(--lr-paper)";
         paginator = document.createElement("foliate-paginator");
         paginator.setAttribute("flow", "paginated");
         paginator.setAttribute("max-column-count", "1");
@@ -171,7 +190,7 @@
         paginator.addEventListener("relocate", afterRelocation);
         paginator.open({
             dir: configuration.vertical ? "rtl" : "ltr",
-            sections: configuration.chapters.map((_, index) => section(index, style))
+            sections: configuration.chapters.map((_, index) => section(index))
         });
         document.getElementById("reader").append(paginator);
         await goTo(location);
@@ -190,6 +209,13 @@
             return forward ? paginator.next() : paginator.prev();
         }),
         selectedText,
+        setPalette: next => serial(() => {
+            configuration.palette = next;
+            paintPalette(document);
+            for (const frame of paginator?.getContents() ?? []) {
+                if (frame.doc) paintPalette(frame.doc);
+            }
+        }),
         layout: options => serial(async () => {
             configuration = { ...configuration, ...options };
             await build(current);

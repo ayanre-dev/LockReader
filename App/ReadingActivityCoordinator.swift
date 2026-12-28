@@ -90,6 +90,7 @@ struct ReadingActivityRequest {
         var state = makeContent(title: page.title, lines: page.lines, font: page.font,
                                 hasPrevious: page.hasPrevious, hasNext: page.hasNext, hasImage: page.hasImage)
         state.selectedBookID = page.position.bookID
+        state.theme = page.theme
         return state
     }
 
@@ -196,6 +197,16 @@ enum ReadingActivityCoordinator {
             } catch {
                 await show(error, in: activity)
             }
+        }
+    }
+
+    static func refreshTheme(store: ReadingStore) async {
+        await queue.run {
+            guard let activity = await current(), let preferences = try? await store.settings() else { return }
+            var state = lastSent[activity.id] ?? activity.content.state
+            guard state.theme != preferences.theme else { return }
+            state.theme = preferences.theme
+            await update(activity, state: state)
         }
     }
 

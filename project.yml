@@ -28,6 +28,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: org.lockreader.spike
         CODE_SIGN_ENTITLEMENTS: Signing/AppGroup.entitlements
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) LOCKREADER_APP"
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
     dependencies:
       - target: LockReaderWidget
         embed: true
@@ -43,7 +44,10 @@ targets:
   LockReaderWidget:
     type: app-extension
     platform: iOS
-    sources: [Widget, Shared]
+    sources:
+      - Widget
+      - Shared
+      - Core/Sources/ReaderCore/ReaderTheme.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: org.lockreader.spike.widget

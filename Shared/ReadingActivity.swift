@@ -1,6 +1,9 @@
 import ActivityKit
 import AppIntents
 import Foundation
+#if LOCKREADER_APP
+import ReaderCore
+#endif
 
 struct ReadingActivity: ActivityAttributes, Sendable {
     enum Status: String, Codable, Hashable, Sendable {
@@ -40,6 +43,7 @@ struct ReadingActivity: ActivityAttributes, Sendable {
         var hasPrevious: Bool
         var hasNext: Bool
         var status: Status
+        var theme: ReaderTheme?
         var hasImage: Bool?
         var imageID: UUID?
         var imagePresentationVersion: Int?

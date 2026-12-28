@@ -11,7 +11,7 @@ struct LockReaderApp: App {
 
 private struct LibraryView: View {
     @Environment(\.scenePhase) private var scenePhase
-    @StateObject private var reader = ReaderController()
+    @StateObject private var reader: ReaderController
     @State private var choosingFile = false
     @State private var reading = false
     @State private var sessionControls = false
@@ -20,6 +20,18 @@ private struct LibraryView: View {
     private struct PasteDestination: Identifiable {
         let id = UUID()
         let bookID: String?
+    }
+
+    init() {
+        #if DEBUG
+        if let value = ProcessInfo.processInfo.environment["LOCKREADER_SCREENSHOT_STORE"],
+           let id = UUID(uuidString: value) {
+            let directory = FileManager.default.temporaryDirectory.appendingPathComponent(id.uuidString, isDirectory: true)
+            _reader = StateObject(wrappedValue: ReaderController(directory: directory))
+            return
+        }
+        #endif
+        _reader = StateObject(wrappedValue: ReaderController())
     }
 
     private var allowsAozora: Bool {
@@ -50,15 +62,25 @@ private struct LibraryView: View {
                 }
                 .padding()
             }
+            .background(reader.settings.theme.paper)
             .safeAreaInset(edge: .top, spacing: 0) {
                 if let message = reader.openingMessage {
                     ProgressView(message)
                         .padding(8)
                         .frame(maxWidth: .infinity)
-                        .background(.bar)
+                        .background(reader.settings.theme.surface)
                 }
             }
             .navigationTitle("LockReader")
+            .readingNavigationBar(reader.settings.theme)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu("Theme", systemImage: "circle.lefthalf.filled") {
+                        ReaderThemeOptions(reader: reader)
+                    }
+                    .disabled(reader.busy)
+                }
+            }
             .navigationDestination(isPresented: $reading) {
                 ReaderScreen(reader: reader, covered: sessionControls || pasteDestination != nil)
                     .toolbar {
@@ -77,6 +99,7 @@ private struct LibraryView: View {
                     }
             }
         }
+        .readingPresentation(reader.settings.theme)
         .sheet(isPresented: $sessionControls) {
             ReadingSessionControls(reader: reader)
         }

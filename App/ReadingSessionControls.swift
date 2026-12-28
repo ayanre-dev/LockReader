@@ -9,43 +9,48 @@ struct ReadingSessionControls: View {
     var body: some View {
         NavigationStack {
             Form {
-                if let title = reader.book?.title {
-                    Text(title)
-                } else {
-                    Text("Open a book to start a reading session.")
-                }
-                Picker("Session length", selection: Binding(
-                    get: { reader.lockSessionMinutes },
-                    set: { value in Task { await reader.setLockSessionMinutes(value) } }
-                )) {
-                    ForEach([1, 5, 15, 30, 60, 120, 480], id: \.self) { minutes in
-                        Text(label(minutes)).tag(minutes)
+                Group {
+                    if let title = reader.book?.title {
+                        Text(title)
+                    } else {
+                        Text("Open a book to start a reading session.")
                     }
-                }
-                .pickerStyle(.menu)
-                .accessibilityIdentifier("lock-session-length")
-                .accessibilityValue(label(reader.lockSessionMinutes))
-                .disabled(updating || reader.busy)
-                Button("Start Live Activity") {
-                    updating = true
-                    Task {
-                        failure = await ReadingActivityCoordinator.start(minutes: reader.lockSessionMinutes)
-                        updating = false
+                    Picker("Session length", selection: Binding(
+                        get: { reader.lockSessionMinutes },
+                        set: { value in Task { await reader.setLockSessionMinutes(value) } }
+                    )) {
+                        ForEach([1, 5, 15, 30, 60, 120, 480], id: \.self) { minutes in
+                            Text(label(minutes)).tag(minutes)
+                        }
                     }
-                }
-                .disabled(reader.book == nil || updating || reader.busy)
-                Button("End Live Activity") {
-                    updating = true
-                    Task {
-                        failure = await ReadingActivityCoordinator.end()
-                        updating = false
+                    .pickerStyle(.menu)
+                    .accessibilityIdentifier("lock-session-length")
+                    .accessibilityValue(label(reader.lockSessionMinutes))
+                    .disabled(updating || reader.busy)
+                    Button("Start Live Activity") {
+                        updating = true
+                        Task {
+                            failure = await ReadingActivityCoordinator.start(minutes: reader.lockSessionMinutes)
+                            updating = false
+                        }
                     }
+                    .disabled(reader.book == nil || updating || reader.busy)
+                    Button("End Live Activity") {
+                        updating = true
+                        Task {
+                            failure = await ReadingActivityCoordinator.end()
+                            updating = false
+                        }
+                    }
+                    .disabled(updating)
                 }
-                .disabled(updating)
-
+                .listRowBackground(reader.settings.theme.surface)
             }
+            .scrollContentBackground(.hidden)
+            .background(reader.settings.theme.paper)
             .navigationTitle("Lock Screen")
             .navigationBarTitleDisplayMode(.inline)
+            .readingNavigationBar(reader.settings.theme)
             .toolbar { Button("Done") { dismiss() } }
             .alert("Reading session", isPresented: Binding(
                 get: { failure != nil }, set: { if !$0 { failure = nil } }
@@ -55,6 +60,7 @@ struct ReadingSessionControls: View {
                 Text(failure ?? "")
             }
         }
+        .readingPresentation(reader.settings.theme)
     }
 
     private func label(_ minutes: Int) -> String {
