@@ -86,21 +86,11 @@ private struct LibraryView: View {
                 }
             }
             .navigationDestination(isPresented: $reading) {
-                ReaderScreen(reader: reader, covered: sessionControls || pasteDestination != nil)
-                    .toolbar {
-                        ToolbarItem(placement: .topBarTrailing) {
-                            if let book = reader.book, book.source == .pasted {
-                                Button("Append Chapter", systemImage: "plus") {
-                                    pasteDestination = PasteDestination(bookID: book.id)
-                                }
-                                .disabled(reader.busy)
-                            }
-                        }
-                        ToolbarItem(placement: .topBarLeading) {
-                            Button("Lock Screen", systemImage: "lock") { sessionControls = true }
-                                .labelStyle(.iconOnly)
-                        }
-                    }
+                ReaderScreen(
+                    reader: reader, covered: sessionControls || pasteDestination != nil,
+                    back: { reading = false }, openSessionControls: { sessionControls = true },
+                    appendChapter: { pasteDestination = PasteDestination(bookID: $0) }
+                )
             }
         }
         .readingPresentation(reader.settings.theme)
