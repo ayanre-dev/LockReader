@@ -40,7 +40,6 @@ struct ReadingActivity: ActivityAttributes, Sendable {
         var hasPrevious: Bool
         var hasNext: Bool
         var status: Status
-        var appGroupChallenge: UUID?
         var hasImage: Bool?
         var imageID: UUID?
         var imagePresentationVersion: Int?

@@ -73,14 +73,7 @@ struct LockReaderLiveActivity: Widget {
                 .font(.system(size: 12, weight: .semibold))
                 .lineLimit(1)
             Spacer(minLength: 0)
-            if let challenge = context.state.appGroupChallenge {
-                Text(AppGroupProbe(surface: .activity).check(challenge).message)
-                    .font(.system(size: 11))
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-            } else {
-                countdown(context)
-            }
+            countdown(context)
         }
         .frame(height: 15)
     }
@@ -196,7 +189,7 @@ struct LockReaderLiveActivity: Widget {
     }
 
     private func loadIllustration(_ id: UUID) -> CGImage? {
-        let cache = ReadingImageCache(probe: AppGroupProbe(surface: .activity))
+        let cache = ReadingImageCache(group: ReadingImageGroup(surface: .activity))
         guard let data = cache.read(id),
               let source = CGImageSourceCreateWithData(data as CFData, nil),
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],

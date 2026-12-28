@@ -66,8 +66,8 @@ final class LockReadingImageTests: XCTestCase {
         let initial = ReadingActivityRequest.content(initialPage)
         XCTAssertEqual(initial.hasImage, true)
 
-        let appCache = ReadingImageCache(probe: AppGroupProbe(surface: .app) { _ in dir })
-        let extensionCache = ReadingImageCache(probe: AppGroupProbe(surface: .activity) { _ in dir })
+        let appCache = ReadingImageCache(group: ReadingImageGroup(surface: .app) { _ in dir })
+        let extensionCache = ReadingImageCache(group: ReadingImageGroup(surface: .activity) { _ in dir })
         let request = ReadingActivityRequest(attributes: .init(
             sessionID: UUID().uuidString, bookID: book.id, deadline: .distantFuture
         ))
@@ -124,7 +124,7 @@ final class LockReadingImageTests: XCTestCase {
         let page = try await store.lockPage()
         let content = ReadingActivityRequest.content(page)
         XCTAssertEqual(content.hasImage, false)
-        let cache = ReadingImageCache(probe: AppGroupProbe(surface: .app) { _ in dir })
+        let cache = ReadingImageCache(group: ReadingImageGroup(surface: .app) { _ in dir })
         let valid = ReadingActivityRequest(attributes: .init(sessionID: "a", bookID: book.id, deadline: .distantFuture))
         let requested = try await valid.toggleImage(content, store: store, cache: cache)
         XCTAssertNil(requested.imageID)
@@ -184,10 +184,9 @@ final class LockReadingImageTests: XCTestCase {
         let request = ReadingActivityRequest(attributes: .init(
             sessionID: UUID().uuidString, bookID: book.id, deadline: .distantFuture
         ))
-        let cache = ReadingImageCache(probe: AppGroupProbe(surface: .app) { _ in dir })
+        let cache = ReadingImageCache(group: ReadingImageGroup(surface: .app) { _ in dir })
         let showing = try await request.toggleImage(old, store: store, cache: cache)
         XCTAssertNotNil(showing.imagePresentationVersion)
-        XCTAssertEqual(showing.appGroupChallenge, challenge)
         XCTAssertEqual(showing.lines, expectedRows)
         let id = try XCTUnwrap(showing.imageID)
         XCTAssertNotEqual(id, old.imageID)
@@ -201,7 +200,7 @@ final class LockReadingImageTests: XCTestCase {
         let saved = await store.loadPosition(for: book)
         XCTAssertEqual(saved, position)
 
-        let unavailableCache = ReadingImageCache(probe: AppGroupProbe(surface: .app) { _ in nil })
+        let unavailableCache = ReadingImageCache(group: ReadingImageGroup(surface: .app) { _ in nil })
         do {
             _ = try await request.toggleImage(text, store: store, cache: unavailableCache)
             XCTFail("An unavailable cache should report a display failure.")

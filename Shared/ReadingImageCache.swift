@@ -7,12 +7,12 @@ struct ReadingImageCache {
         var errorDescription: String? { "Could not show the illustration." }
     }
 
-    let probe: AppGroupProbe
+    let group: ReadingImageGroup
     private let maximumBytes = 1280 * 1024
     private let keptFiles = 8
 
     func write(_ data: Data) throws -> UUID {
-        guard (1...maximumBytes).contains(data.count), let group = probe.groupDirectories.first else {
+        guard (1...maximumBytes).contains(data.count), let group = self.group.groupDirectories.first else {
             throw Failure.unavailable
         }
         let folder = folder(in: group)
@@ -29,7 +29,7 @@ struct ReadingImageCache {
     }
 
     func read(_ id: UUID) -> Data? {
-        for group in probe.groupDirectories {
+        for group in group.groupDirectories {
             let url = file(id, in: folder(in: group))
             guard let values = try? url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey]),
                   values.isRegularFile == true, values.isSymbolicLink == false,

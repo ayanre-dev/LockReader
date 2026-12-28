@@ -64,7 +64,6 @@ struct ReadingActivityRequest {
         var state = current
         if state.imagePresentationVersion != Self.imagePresentationVersion {
             state = Self.content(try await store.lockPage(bookID: attributes.bookID))
-            state.appGroupChallenge = current.appGroupChallenge
         }
         if state.imageID != nil {
             _ = try await store.lockPage(bookID: attributes.bookID)
@@ -79,7 +78,6 @@ struct ReadingActivityRequest {
         guard Date() < attributes.deadline else { throw LockReadingError.expired }
         state = Self.content(illustration.page)
         state.hasImage = true
-        state.appGroupChallenge = current.appGroupChallenge
         do {
             state.imageID = try cache.write(illustration.thumbnail)
         } catch {
@@ -150,9 +148,8 @@ enum ReadingActivityCoordinator {
                                       task: Task<Void, Never>)?
     private static var lastSent: [String: ReadingActivity.ContentState] = [:]
 
-    static func start(minutes: Int, store: ReadingStore = .shared) async -> String {
+    static func start(minutes: Int, store: ReadingStore = .shared) async -> String? {
         await queue.run {
-            await dismissLegacy()
             let existing = await current()
             guard ActivityAuthorizationInfo().areActivitiesEnabled else { return "Live Activities are disabled." }
             do {
@@ -171,7 +168,7 @@ enum ReadingActivityCoordinator {
                         lastSent[activity.id] = state
                     }
                 )
-                return "Reading session started."
+                return nil
             } catch let error as ReadingActivityRequest.StartError {
                 return error.errorDescription ?? "Could not start reading."
             } catch let error as LockReadingError {
@@ -186,7 +183,6 @@ enum ReadingActivityCoordinator {
 
     static func move(sessionID: String, forward: Bool, store: ReadingStore = .shared) async {
         await queue.run {
-            await dismissLegacy()
             guard let activity = await current(), activity.attributes.sessionID == sessionID else { return }
             do {
                 let request = ReadingActivityRequest(attributes: effectiveAttributes(activity))
@@ -205,7 +201,6 @@ enum ReadingActivityCoordinator {
 
     static func refresh(store: ReadingStore = .shared) async {
         await queue.run {
-            await dismissLegacy()
             guard let activity = await current() else { return }
             do {
                 let bookID = effectiveAttributes(activity).bookID
@@ -219,33 +214,13 @@ enum ReadingActivityCoordinator {
         }
     }
 
-    static func checkAppGroup() async -> String {
-        await queue.run {
-            guard let activity = await current() else { return "Start a Live Activity first." }
-            let challenge = UUID()
-            let message: String
-            do {
-                try AppGroupProbe(surface: .app).write(challenge)
-                message = "Check file written. Look for the result on the Lock Screen."
-            } catch let failure as AppGroupProbe.Failure {
-                message = failure.errorDescription ?? "App Group: check failed."
-            } catch {
-                message = "App Group: check failed."
-            }
-            var state = lastSent[activity.id] ?? activity.content.state
-            state.appGroupChallenge = challenge
-            await update(activity, state: state)
-            return message
-        }
-    }
-
     static func toggleImage(sessionID: String, store: ReadingStore = .shared) async {
         await queue.run {
             guard let activity = await current(), activity.attributes.sessionID == sessionID else { return }
             let current = lastSent[activity.id] ?? activity.content.state
             do {
                 let request = ReadingActivityRequest(attributes: effectiveAttributes(activity))
-                let cache = ReadingImageCache(probe: AppGroupProbe(surface: .app))
+                let cache = ReadingImageCache(group: ReadingImageGroup(surface: .app))
                 let next = try await request.toggleImage(current, store: store, cache: cache)
                 await update(activity, state: await ReadingActivityRequest.withAozora(
                     next, bookID: request.attributes.bookID, store: store
@@ -404,28 +379,14 @@ enum ReadingActivityCoordinator {
         }
     }
 
-    static func end(sessionID: String? = nil) async -> String {
+    static func end(sessionID: String? = nil) async -> String? {
         await queue.run {
-            await dismissLegacy()
             guard let activity = await current(),
                   sessionID == nil || sessionID == activity.attributes.sessionID else {
                 return "No reading session is running."
             }
             await finish(activity, status: .ended)
-            return "Reading session ended."
-        }
-    }
-
-    static func retireLegacy() async {
-        await queue.run {
-            await dismissLegacy()
-            _ = await current()
-        }
-    }
-
-    private static func dismissLegacy() async {
-        for activity in Activity<SpikeActivity>.activities where activity.activityState != .dismissed {
-            await activity.end(nil, dismissalPolicy: .immediate)
+            return nil
         }
     }
 
@@ -482,8 +443,6 @@ enum ReadingActivityCoordinator {
         guard activity.activityState == .active || activity.activityState == .stale else { return }
         let request = ReadingActivityRequest(attributes: activity.attributes)
         var outgoing = state
-        outgoing.appGroupChallenge = outgoing.appGroupChallenge
-            ?? lastSent[activity.id]?.appGroupChallenge ?? activity.content.state.appGroupChallenge
         if !request.fits(outgoing) {
             outgoing = lastSent[activity.id] ?? activity.content.state
             outgoing.status = .unavailable

@@ -3,7 +3,7 @@ import SwiftUI
 struct ReadingSessionControls: View {
     @ObservedObject var reader: ReaderController
     @Environment(\.dismiss) private var dismiss
-    @State private var status: String?
+    @State private var failure: String?
     @State private var updating = false
 
     var body: some View {
@@ -29,7 +29,7 @@ struct ReadingSessionControls: View {
                 Button("Start Live Activity") {
                     updating = true
                     Task {
-                        status = await ReadingActivityCoordinator.start(minutes: reader.lockSessionMinutes)
+                        failure = await ReadingActivityCoordinator.start(minutes: reader.lockSessionMinutes)
                         updating = false
                     }
                 }
@@ -37,24 +37,23 @@ struct ReadingSessionControls: View {
                 Button("End Live Activity") {
                     updating = true
                     Task {
-                        status = await ReadingActivityCoordinator.end()
+                        failure = await ReadingActivityCoordinator.end()
                         updating = false
                     }
                 }
                 .disabled(updating)
-                Button("Check App Group") {
-                    updating = true
-                    Task {
-                        status = await ReadingActivityCoordinator.checkAppGroup()
-                        updating = false
-                    }
-                }
-                .disabled(updating)
-                if let status { Text(status) }
+
             }
             .navigationTitle("Lock Screen")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("Done") { dismiss() } }
+            .alert("Reading session", isPresented: Binding(
+                get: { failure != nil }, set: { if !$0 { failure = nil } }
+            )) {
+                Button("OK") { failure = nil }
+            } message: {
+                Text(failure ?? "")
+            }
         }
     }
 
