@@ -21,9 +21,20 @@ final class ReaderWebTests: XCTestCase {
         XCTAssertEqual(book.chapters.count, 64)
         let window = try show(reader, makeKey: true)
         defer { window.isHidden = true }
+        let firstPageWaitStarted = ProcessInfo.processInfo.systemUptime
         reader.prepareWebView()
-        try await waitFor("import-first-page") { reader.ready }
-        let firstReadable = ProcessInfo.processInfo.systemUptime - importStarted
+        while !reader.ready && ProcessInfo.processInfo.systemUptime - firstPageWaitStarted < 60 {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        let firstPageChecked = ProcessInfo.processInfo.systemUptime
+        let webView = reader.webView
+        let webViewFinished = !webView.isLoading && webView.estimatedProgress >= 1
+        let elapsed = String(format: "%.3fs", firstPageChecked - firstPageWaitStarted)
+        print("EPUB_TIMING import-first-page wait=\(elapsed) ready=\(reader.ready) "
+              + "webViewFinished=\(webViewFinished) isLoading=\(webView.isLoading) "
+              + "progress=\(webView.estimatedProgress) readerError=\(reader.errorMessage ?? "none")")
+        guard reader.ready else { throw ReaderStateTimeout(checkpoint: "import-first-page") }
+        let firstReadable = firstPageChecked - importStarted
         print(String(format: "EPUB_TIMING firstReadable=%.3fs", firstReadable))
         let importedPage = try await inspect(reader)
         XCTAssertEqual(importedPage["imageLoaded"] as? Bool, true)
