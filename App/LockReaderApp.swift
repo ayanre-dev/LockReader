@@ -44,9 +44,13 @@ private struct LibraryView: View {
         NavigationStack {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 16) {
-                    Button("Open EPUB") { choosingFile = true }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(reader.busy)
+                    Button {
+                        choosingFile = true
+                    } label: {
+                        Text("Open EPUB").foregroundStyle(reader.settings.theme.paper)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(reader.busy)
                     Button("Random Aozora work", systemImage: "shuffle") {
                         Task { if await reader.shuffleAozora() { reading = true } }
                     }

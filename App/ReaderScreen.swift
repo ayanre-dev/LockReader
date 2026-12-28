@@ -19,8 +19,10 @@ struct ReaderScreen: View {
                 .overlay {
                     if !reader.ready {
                         if reader.canRetry {
-                            Button("Retry chapter", action: reader.prepareWebView)
-                                .buttonStyle(.borderedProminent)
+                            Button(action: reader.prepareWebView) {
+                                Text("Retry chapter").foregroundStyle(reader.settings.theme.paper)
+                            }
+                            .buttonStyle(.borderedProminent)
                         } else {
                             ProgressView("Opening chapter...")
                         }
@@ -90,6 +92,7 @@ struct ReaderScreen: View {
                         set: { enabled in Task { await reader.setKeepScreenAwake(enabled) } }
                     ))
                 }
+                .accessibilityIdentifier("reader-layout")
                 .disabled(!reader.ready || reader.busy)
             }
         }

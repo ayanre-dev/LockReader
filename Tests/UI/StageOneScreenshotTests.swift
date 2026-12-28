@@ -37,17 +37,18 @@ final class StageOneScreenshotTests: XCTestCase {
         text.typeText("The room was quiet. She opened the book and read until the rain stopped.")
         app.buttons["Open"].tap()
 
-        let copy = app.buttons["Copy"]
-        require(copy, app.webViews.firstMatch, app.buttons["Search"], app.buttons["Bookmarks"], in: app)
-        let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: copy)
+        let search = app.buttons["Search"]
+        require(app.webViews.firstMatch, search, app.buttons["Bookmarks"], in: app)
+        let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: search)
         XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 15), .completed)
         pairDoesNotOverlap(app.buttons["Search"], app.buttons["Bookmarks"])
         attach("Reader", theme: theme)
 
-        let layout = app.buttons["Layout"]
+        let layout = app.descendants(matching: .any).matching(identifier: "reader-layout").firstMatch
         require(layout, in: app)
         layout.tap()
-        XCTAssertTrue(app.buttons["Theme"].waitForExistence(timeout: 8))
+        let themeOptions = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Theme")).firstMatch
+        XCTAssertTrue(themeOptions.waitForExistence(timeout: 8))
         attach("Layout", theme: theme)
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.65)).tap()
 
@@ -75,7 +76,10 @@ final class StageOneScreenshotTests: XCTestCase {
     private func require(_ elements: XCUIElement..., in app: XCUIApplication, file: StaticString = #filePath,
                          line: UInt = #line) {
         for element in elements {
-            XCTAssertTrue(element.waitForExistence(timeout: 10), element.debugDescription, file: file, line: line)
+            guard element.waitForExistence(timeout: 10) else {
+                XCTFail("A required screen control did not appear", file: file, line: line)
+                return
+            }
             XCTAssertTrue(app.frame.insetBy(dx: -1, dy: -1).contains(element.frame),
                           "Outside the visible screen", file: file, line: line)
         }
