@@ -9,6 +9,7 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
     @Published private(set) var ready = false
     @Published private(set) var canRetry = false
     @Published private(set) var busy = false
+    @Published private(set) var savingAozora = false
     @Published private(set) var openingMessage: String?
     @Published private(set) var chapterID: String?
     @Published private(set) var pageNumber: Int?
@@ -163,6 +164,7 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
                 id = try await ReadingActivityCoordinator.shuffleAozora(expected: expected, store: store)
             }
             try await load(id)
+            if readerVisible { prepareWebView() }
             return true
         } catch is CancellationError {
             return false
@@ -184,8 +186,15 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
         await ReadingActivityCoordinator.refreshAozoraAvailability(store: store)
     }
 
+    var isCurrentAozoraSaved: Bool {
+        guard let book, book.source == .aozora else { return false }
+        return library.contains { $0.id == book.id }
+    }
+
     func saveAozora() async {
-        guard let book else { return }
+        guard let book, book.source == .aozora, !busy, !savingAozora, !isCurrentAozoraSaved else { return }
+        savingAozora = true
+        defer { savingAozora = false }
         do {
             _ = try await store.saveAozora(bookID: book.id)
             library = try await store.library()

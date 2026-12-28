@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 @testable import ReaderCore
+@testable import LockReader
 
 final class AozoraTests: XCTestCase {
     private func railway() throws -> AozoraWork {
@@ -109,6 +110,39 @@ final class AozoraTests: XCTestCase {
         let offline = ReadingStore(directory: directory)
         let fallback = try await offline.shuffleAozora(expected: next.work.id, deadline: deadline)
         XCTAssertEqual(fallback.position.bookID, first.position.bookID)
+    }
+
+    @MainActor
+    func testReaderSaveAndShuffleKeepTheOldPosition() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = ReadingStore(directory: directory)
+        let candidate = try await store.aozoraPlan()
+        let first = try XCTUnwrap(candidate)
+        let book = try first.work.parse(workData(first.work))
+        try await store.stageAozora(book, for: first)
+        _ = try await store.openSession(book.id)
+        let chapter = try XCTUnwrap(book.chapters.first)
+        let position = ReadingPosition(bookID: book.id, chapterID: chapter.id, blockIndex: 0, charOffset: 3)
+        try await store.save(position, sequence: 1)
+        let alternate = try await store.aozoraPlan()
+        let second = try XCTUnwrap(alternate)
+        try await store.stageAozora(second.work.parse(workData(second.work)), for: second)
+
+        let reader = ReaderController(directory: directory)
+        let restored = await reader.restore()
+        XCTAssertTrue(restored)
+        XCTAssertFalse(reader.isCurrentAozoraSaved)
+        async let firstSave: Void = reader.saveAozora()
+        async let secondSave: Void = reader.saveAozora()
+        _ = await (firstSave, secondSave)
+        XCTAssertTrue(reader.isCurrentAozoraSaved)
+        let shuffled = await reader.shuffleAozora()
+        XCTAssertTrue(shuffled)
+        XCTAssertEqual(reader.book?.id, second.work.id)
+        XCTAssertFalse(reader.isCurrentAozoraSaved)
+        let saved = await store.loadPosition(for: book)
+        XCTAssertEqual(saved, position)
     }
 
     func testBadResponsesAndRetryAfterWithoutLiveNetwork() async throws {

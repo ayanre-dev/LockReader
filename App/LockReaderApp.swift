@@ -63,13 +63,7 @@ private struct LibraryView: View {
                 ReaderScreen(reader: reader, covered: sessionControls || pasteDestination != nil)
                     .toolbar {
                         ToolbarItem(placement: .topBarTrailing) {
-                            if reader.book?.source == .aozora {
-                                Menu("Aozora", systemImage: "book") {
-                                    Button("Save to Library") { Task { await reader.saveAozora() } }
-                                    Button("Shuffle") { Task { _ = await reader.shuffleAozora() } }
-                                }
-                                .disabled(reader.busy)
-                            } else if let book = reader.book, book.source == .pasted {
+                            if let book = reader.book, book.source == .pasted {
                                 Button("Append Chapter", systemImage: "plus") {
                                     pasteDestination = PasteDestination(bookID: book.id)
                                 }

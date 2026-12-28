@@ -92,14 +92,24 @@ struct ReaderScreen: View {
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            HStack {
-                Button("Search") { sheet = .search }
-                Spacer()
-                Button(reader.isBookmarked ? "Remove bookmark" : "Bookmark") {
-                    Task { await reader.toggleBookmark() }
+            VStack(spacing: 4) {
+                if reader.book?.source == .aozora {
+                    HStack {
+                        Button(reader.isCurrentAozoraSaved ? "Saved" : "Save") { Task { await reader.saveAozora() } }
+                            .disabled(reader.isCurrentAozoraSaved || reader.savingAozora)
+                        Button("Shuffle", systemImage: "shuffle") { Task { _ = await reader.shuffleAozora() } }
+                            .disabled(reader.savingAozora)
+                    }
                 }
-                Spacer()
-                Button("Bookmarks") { sheet = .bookmarks }
+                HStack {
+                    Button("Search") { sheet = .search }
+                    Spacer()
+                    Button(reader.isBookmarked ? "Remove bookmark" : "Bookmark") {
+                        Task { await reader.toggleBookmark() }
+                    }
+                    Spacer()
+                    Button("Bookmarks") { sheet = .bookmarks }
+                }
             }
             .font(.footnote)
             .buttonStyle(.bordered)
