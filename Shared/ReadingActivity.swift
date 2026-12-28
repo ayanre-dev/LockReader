@@ -117,19 +117,21 @@ struct AozoraReadingIntent: LiveActivityIntent {
     static let openAppWhenRun = false
 
     @Parameter(title: "Reading session") var sessionID: String
+    @Parameter(title: "Displayed book") var bookID: String?
     @Parameter(title: "Save current work") var save: Bool
 
     init() {}
 
-    init(sessionID: String, save: Bool) {
+    init(sessionID: String, bookID: String, save: Bool) {
         self.sessionID = sessionID
+        self.bookID = bookID
         self.save = save
     }
 
     @MainActor
     func perform() async throws -> some IntentResult {
         #if LOCKREADER_APP
-        await ReadingActivityCoordinator.aozoraAction(sessionID: sessionID, save: save)
+        await ReadingActivityCoordinator.aozoraAction(sessionID: sessionID, bookID: bookID, save: save)
         #endif
         return .result()
     }

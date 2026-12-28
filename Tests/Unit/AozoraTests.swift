@@ -113,6 +113,43 @@ final class AozoraTests: XCTestCase {
     }
 
     @MainActor
+    func testLockShuffleSubmitsPageBeforeSchedulingPrefetch() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = ReadingStore(directory: root)
+        let initial = try await store.aozoraPlan()
+        let first = try XCTUnwrap(initial)
+        try await store.stageAozora(first.work.parse(workData(first.work)), for: first)
+        _ = try await store.openSession(first.work.id)
+        let next = try await store.aozoraPlan()
+        let second = try XCTUnwrap(next)
+        try await store.stageAozora(second.work.parse(workData(second.work)), for: second)
+
+        let request = ReadingActivityRequest(attributes: .init(
+            sessionID: "shuffle", bookID: first.work.id, deadline: .distantFuture
+        ))
+        var events: [String] = []
+        try await request.shuffle(store: store) { page in
+            XCTAssertEqual(page.position.bookID, second.work.id)
+            events.append("page")
+        } prefetch: { id in
+            XCTAssertEqual(id, second.work.id)
+            events.append("prefetch")
+        }
+        XCTAssertEqual(events, ["page", "prefetch"])
+        do {
+            _ = try await store.aozoraPlan(expectedBookID: first.work.id)
+            XCTFail("Prefetched for the old book")
+        } catch LockReadingError.bookChanged {}
+        let late = try await store.aozoraPlan(expectedBookID: second.work.id)
+        let plan = try XCTUnwrap(late)
+        do {
+            try await store.stageAozora(plan.work.parse(workData(plan.work)), for: plan, deadline: .distantPast)
+            XCTFail("An expired session staged a pick")
+        } catch LockReadingError.expired {}
+    }
+
+    @MainActor
     func testReaderSaveAndShuffleKeepTheOldPosition() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

@@ -168,7 +168,10 @@ struct LockReaderLiveActivity: Widget {
 
     private func aozoraButton(_ context: ActivityViewContext<ReadingActivity>, save: Bool) -> some View {
         let available = (save ? context.state.canSave : context.state.canShuffle) == true
-        return Button(intent: AozoraReadingIntent(sessionID: context.attributes.sessionID, save: save)) {
+        return Button(intent: AozoraReadingIntent(
+            sessionID: context.attributes.sessionID,
+            bookID: context.state.selectedBookID ?? context.attributes.bookID, save: save
+        )) {
             Text(save ? "Save" : "Shuffle")
                 .font(.system(size: 12, weight: .medium))
                 .opacity(available && !finished(context) ? 1 : 0.35)

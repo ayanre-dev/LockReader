@@ -1,6 +1,7 @@
 import ActivityKit
 import Foundation
 import ReaderCore
+import UIKit
 
 struct ReadingActivityRequest {
     private static let imagePresentationVersion = 1
@@ -40,6 +41,17 @@ struct ReadingActivityRequest {
             forward ? .next : .previous, bookID: attributes.bookID, deadline: attributes.deadline
         )
         return Self.content(page)
+    }
+
+    @MainActor
+    func shuffle(
+        store: ReadingStore,
+        submit: (LockReadingPage) async -> Void,
+        prefetch: (String) -> Void
+    ) async throws {
+        let page = try await store.shuffleAozora(expected: attributes.bookID, deadline: attributes.deadline)
+        await submit(page)
+        prefetch(page.position.bookID)
     }
 
     @MainActor
@@ -130,6 +142,8 @@ enum ReadingActivityCoordinator {
     static let positionChanged = Notification.Name("LockReader.lockPositionChanged")
     private static let queue = ActivityUpdateQueue()
     private static var requestedActivity: Activity<ReadingActivity>?
+    private static var lockPrefetch: (token: UUID, activityID: String, background: UIBackgroundTaskIdentifier,
+                                      task: Task<Void, Never>)?
     private static var lastSent: [String: ReadingActivity.ContentState] = [:]
 
     static func start(minutes: Int, store: ReadingStore = .shared) async -> String {
@@ -254,10 +268,13 @@ enum ReadingActivityCoordinator {
                                deadline: activity.attributes.deadline)
     }
 
-    static func aozoraAction(sessionID: String, save: Bool, store: ReadingStore = .shared) async {
+    static func aozoraAction(
+        sessionID: String, bookID: String?, save: Bool, store: ReadingStore = .shared
+    ) async {
         await queue.run {
             guard let activity = await current(), activity.attributes.sessionID == sessionID else { return }
             let attributes = effectiveAttributes(activity)
+            guard bookID == nil || bookID == attributes.bookID else { return }
             var state = lastSent[activity.id] ?? activity.content.state
             do {
                 if save {
@@ -265,10 +282,16 @@ enum ReadingActivityCoordinator {
                     state.status = changed ? .saved : .alreadySaved
                     state.canSave = false
                 } else {
-                    let page = try await store.shuffleAozora(expected: attributes.bookID, deadline: attributes.deadline)
-                    state = await ReadingActivityRequest.withAozora(
-                        ReadingActivityRequest.content(page), bookID: page.position.bookID, store: store
-                    )
+                    try await ReadingActivityRequest(attributes: attributes).shuffle(store: store) { page in
+                        let next = await ReadingActivityRequest.withAozora(
+                            ReadingActivityRequest.content(page), bookID: page.position.bookID, store: store
+                        )
+                        await update(activity, state: next)
+                        NotificationCenter.default.post(name: positionChanged, object: nil)
+                    } prefetch: { selectedID in
+                        startLockPrefetch(for: activity, bookID: selectedID, store: store)
+                    }
+                    return
                 }
                 await update(activity, state: state)
                 NotificationCenter.default.post(name: positionChanged, object: nil)
@@ -289,6 +312,44 @@ enum ReadingActivityCoordinator {
                 await update(activity, state: state)
             }
         }
+    }
+
+    private static func startLockPrefetch(
+        for activity: Activity<ReadingActivity>, bookID: String, store: ReadingStore
+    ) {
+        if let previous = lockPrefetch { stopLockPrefetch(previous.token) }
+        guard Date() < activity.attributes.deadline else { return }
+        let token = UUID()
+        let background = UIApplication.shared.beginBackgroundTask(withName: "Aozora pick") {
+            Task { @MainActor in stopLockPrefetch(token) }
+        }
+        let task = Task { @MainActor in
+            defer { stopLockPrefetch(token) }
+            do {
+                guard let plan = try await store.aozoraPlan(expectedBookID: bookID) else { return }
+                let book = try await AozoraDownload.shared.fetch(plan.work)
+                try Task.checkCancellation()
+                await queue.run {
+                    guard lockPrefetch?.token == token, let active = await current(), active.id == activity.id,
+                          lockPrefetch?.token == token, effectiveAttributes(active).bookID == bookID,
+                          Date() < active.attributes.deadline else { return }
+                    do { try await store.stageAozora(book, for: plan, deadline: active.attributes.deadline) }
+                    catch { return }
+                    guard lockPrefetch?.token == token else { return }
+                    let state = lastSent[active.id] ?? active.content.state
+                    let next = await ReadingActivityRequest.withAozora(state, bookID: bookID, store: store)
+                    if next != state { await update(active, state: next) }
+                }
+            } catch { return }
+        }
+        lockPrefetch = (token, activity.id, background, task)
+    }
+
+    private static func stopLockPrefetch(_ token: UUID) {
+        guard let running = lockPrefetch, running.token == token else { return }
+        lockPrefetch = nil
+        running.task.cancel()
+        if running.background != .invalid { UIApplication.shared.endBackgroundTask(running.background) }
     }
 
     static func shuffleAozora(expected: String?, store: ReadingStore) async throws -> String {
@@ -410,6 +471,7 @@ enum ReadingActivityCoordinator {
         _ activity: Activity<ReadingActivity>, status: ReadingActivity.Status,
         keeping state: ReadingActivity.ContentState? = nil
     ) async {
+        if let running = lockPrefetch, running.activityID == activity.id { stopLockPrefetch(running.token) }
         var final = state ?? lastSent[activity.id] ?? activity.content.state
         final.status = status
         await activity.end(content(final, attributes: activity.attributes), dismissalPolicy: .immediate)

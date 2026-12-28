@@ -331,8 +331,9 @@ public actor ReadingStore {
         fileprivate let generation: UUID
     }
 
-    public func aozoraPlan() throws -> AozoraPlan? {
+    public func aozoraPlan(expectedBookID: String? = nil) throws -> AozoraPlan? {
         let selected = try selectedID()
+        if let expectedBookID, selected != expectedBookID { throw LockReadingError.bookChanged }
         if let pick = try? readWithBackup(String.self, at: aozoraPick), pick != selected,
            (try? aozoraPage(pick)) != nil { return nil }
         let cached = Set(cachedAozoraIDs())
@@ -343,8 +344,9 @@ public actor ReadingStore {
         return next.map { AozoraPlan(work: $0, generation: selectionGeneration) }
     }
 
-    public func stageAozora(_ book: ReaderBook, for plan: AozoraPlan) throws {
+    public func stageAozora(_ book: ReaderBook, for plan: AozoraPlan, deadline: Date? = nil) throws {
         try Task.checkCancellation()
+        if let deadline, Date() >= deadline { throw LockReadingError.expired }
         guard plan.generation == selectionGeneration else { throw LockReadingError.bookChanged }
         guard book.id == plan.work.id, book.source == .aozora else { throw AozoraError.invalid }
         if (try? aozoraPage(book.id)) == nil { try saveBook(book) }
