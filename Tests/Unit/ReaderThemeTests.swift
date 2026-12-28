@@ -80,7 +80,7 @@ final class ReaderThemeTests: XCTestCase {
         XCTAssertEqual(rendered.size.width, 390)
         XCTAssertLessThanOrEqual(rendered.size.height, 160)
         let attachment = XCTAttachment(data: try XCTUnwrap(rendered.pngData()), uniformTypeIdentifier: "public.png")
-        attachment.name = "Stage1-\(name)"
+        attachment.name = "Stage2-\(name)"
         attachment.lifetime = .keepAlways
         add(attachment)
     }

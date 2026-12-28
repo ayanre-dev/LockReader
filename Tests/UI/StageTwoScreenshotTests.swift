@@ -1,7 +1,7 @@
 import CoreGraphics
 import XCTest
 
-final class StageOneScreenshotTests: XCTestCase {
+final class StageTwoScreenshotTests: XCTestCase {
     @MainActor func testBlackScreens() { captureScreens(theme: "Black") }
     @MainActor func testWhiteScreens() { captureScreens(theme: "White") }
     @MainActor func testSepiaScreens() { captureScreens(theme: "Sepia") }
@@ -37,43 +37,61 @@ final class StageOneScreenshotTests: XCTestCase {
         text.typeText("The room was quiet. She opened the book and read until the rain stopped.")
         app.buttons["Open"].tap()
 
-        let search = app.buttons["Search"]
-        require(app.webViews.firstMatch, search, app.buttons["Bookmarks"], in: app)
-        let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: search)
-        XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 15), .completed)
-        pairDoesNotOverlap(app.buttons["Search"], app.buttons["Bookmarks"])
+        let page = app.webViews.firstMatch
+        require(page, in: app)
+        let opening = app.descendants(matching: .any).matching(identifier: "reader-opening").firstMatch
+        if opening.exists {
+            let finished = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: opening)
+            XCTAssertEqual(XCTWaiter.wait(for: [finished], timeout: 15), .completed)
+        }
+        let viewport = page.frame
+        XCTAssertGreaterThan(viewport.minY, app.frame.minY)
+        XCTAssertLessThan(viewport.maxY, app.frame.maxY)
+        let back = app.buttons["Back to library"]
+        XCTAssertFalse(back.exists)
         attach("Reader", theme: theme)
 
-        let layout = app.descendants(matching: .any).matching(NSPredicate(
-            format: "identifier == %@ OR label == %@", "reader-layout", "Layout"
-        )).firstMatch
-        if !layout.exists || !layout.isHittable {
-            let bar = app.navigationBars.firstMatch
-            require(bar, in: app)
-            let more = bar.buttons.matching(NSPredicate(
-                format: "label == %@ OR label == %@", "More", "More Actions"
-            )).firstMatch
-            if more.exists && more.isHittable {
-                more.tap()
-            } else {
-                // The pinned iPhone 16 simulator puts the overflow button at the trailing edge.
-                bar.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
-                    .withOffset(CGVector(dx: -24, dy: 0)).tap()
-            }
-        }
-        require(layout, in: app)
-        layout.tap()
-        let themeOptions = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Theme")).firstMatch
-        XCTAssertTrue(themeOptions.waitForExistence(timeout: 8))
-        attach("Layout", theme: theme)
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.65)).tap()
+        let centre = page.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
+        page.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.35)).tap()
+        XCTAssertFalse(back.exists)
+        centre.tap()
 
-        app.buttons["Search"].tap()
+        let search = app.buttons["Search"]
+        let layout = app.buttons.matching(identifier: "reader-layout").firstMatch
+        let bookmarkMenu = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Bookmarks")).firstMatch
+        let progress = app.staticTexts.matching(identifier: "reader-page").firstMatch
+        require(back, search, layout, bookmarkMenu, progress, in: app)
+        let originalPage = progress.label
+        let copy = app.buttons["Copy"]
+        require(copy, in: app)
+        pairDoesNotOverlap(back, search)
+        pairDoesNotOverlap(layout, copy)
+        XCTAssertEqual(page.frame, viewport)
+        attach("ReaderControls", theme: theme)
+
+        layout.tap()
+        let title = app.staticTexts["Reading settings"]
+        let font = app.descendants(matching: .any).matching(identifier: "reader-font").firstMatch
+        require(title, font, app.buttons["Done"], in: app)
+        XCTAssertEqual(page.frame, viewport)
+        XCTAssertEqual(progress.label, originalPage)
+        attach("ReaderPanel", theme: theme)
+        app.buttons["Done"].tap()
+
+        centre.tap()
+        XCTAssertFalse(back.exists)
+        XCTAssertEqual(page.frame, viewport)
+        centre.tap()
+        require(search, progress, in: app)
+        XCTAssertEqual(progress.label, originalPage)
+
+        search.tap()
         require(app.textFields["Search this book"], app.buttons["Done"], in: app)
         attach("Search", theme: theme)
         app.buttons["Done"].tap()
 
-        app.buttons["Bookmarks"].tap()
+        bookmarkMenu.tap()
+        app.buttons["View bookmarks"].tap()
         require(app.staticTexts["No bookmarks yet."], app.buttons["Done"], in: app)
         attach("Bookmarks", theme: theme)
         app.buttons["Done"].tap()
@@ -110,7 +128,7 @@ final class StageOneScreenshotTests: XCTestCase {
     @MainActor
     private func attach(_ screen: String, theme: String) {
         let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        attachment.name = "Stage1-\(screen)-\(theme.lowercased())"
+        attachment.name = "Stage2-\(screen)-\(theme.lowercased())"
         attachment.lifetime = .keepAlways
         add(attachment)
     }
