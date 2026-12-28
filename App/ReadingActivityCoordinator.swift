@@ -143,6 +143,7 @@ struct ReadingActivityRequest {
 @MainActor
 enum ReadingActivityCoordinator {
     static let positionChanged = Notification.Name("LockReader.lockPositionChanged")
+    static let artworkChanged = Notification.Name("LockReader.aozoraArtworkChanged")
     private static let queue = ActivityUpdateQueue()
     private static var requestedActivity: Activity<ReadingActivity>?
     private static var lockPrefetch: (token: UUID, activityID: String, background: UIBackgroundTaskIdentifier,
@@ -332,14 +333,11 @@ enum ReadingActivityCoordinator {
         }
         let task = Task { @MainActor in
             defer { stopLockPrefetch(token) }
-            do {
-                guard let plan = try await store.aozoraPlan(expectedBookID: bookID) else { return }
-                let book = try await AozoraDownload.shared.fetch(plan.work)
-                try Task.checkCancellation()
+            if let plan = try? await store.aozoraPlan(expectedBookID: bookID),
+               let book = try? await AozoraDownload.shared.fetch(plan.work), !Task.isCancelled {
                 await queue.run {
-                    guard lockPrefetch?.token == token, let active = await current(), active.id == activity.id,
-                          lockPrefetch?.token == token, effectiveAttributes(active).bookID == bookID,
-                          Date() < active.attributes.deadline else { return }
+                    guard let active = await lockPrefetchActivity(token, activityID: activity.id, bookID: bookID)
+                    else { return }
                     do { try await store.stageAozora(book, for: plan, deadline: active.attributes.deadline) }
                     catch { return }
                     guard lockPrefetch?.token == token else { return }
@@ -347,9 +345,29 @@ enum ReadingActivityCoordinator {
                     let next = await ReadingActivityRequest.withAozora(state, bookID: bookID, store: store)
                     if next != state { await update(active, state: next) }
                 }
-            } catch { return }
+            }
+            guard !Task.isCancelled, Date() < activity.attributes.deadline,
+                  let plan = try? await store.aozoraArtworkPlan(bookID: bookID),
+                  let batch = try? await AozoraDownload.shared.fetchArtwork(for: plan), !Task.isCancelled
+            else { return }
+            await queue.run {
+                guard let active = await lockPrefetchActivity(token, activityID: activity.id, bookID: bookID)
+                else { return }
+                if (try? await store.installAozoraArtwork(batch, for: plan, deadline: active.attributes.deadline)) == true {
+                    NotificationCenter.default.post(name: artworkChanged, object: bookID)
+                }
+            }
         }
         lockPrefetch = (token, activity.id, background, task)
+    }
+
+    private static func lockPrefetchActivity(
+        _ token: UUID, activityID: String, bookID: String
+    ) async -> Activity<ReadingActivity>? {
+        guard lockPrefetch?.token == token, let active = await current(), active.id == activityID,
+              lockPrefetch?.token == token, effectiveAttributes(active).bookID == bookID,
+              Date() < active.attributes.deadline else { return nil }
+        return active
     }
 
     private static func stopLockPrefetch(_ token: UUID) {

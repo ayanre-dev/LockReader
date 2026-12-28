@@ -65,6 +65,23 @@ public struct AozoraWork: Sendable {
 
         var paragraphs: [BookXML.Part] = []
         var line: [BookXML.Part] = []
+        var images: [(path: String, paragraph: Int, alt: String)] = []
+        var collectingImages = true
+        func recordImages(in node: BookXML.Element) {
+            guard collectingImages, images.count < AozoraArtwork.imageLimit,
+                  !["script", "style", "iframe", "svg", "object", "template", "rt", "rp"].contains(node.name)
+            else { return }
+            if node.name == "img" {
+                let classes = (node.attributes["class"] ?? "").split(whereSeparator: \.isWhitespace)
+                guard !classes.contains("gaiji"), let src = node.attributes["src"], let path = illustrationPath(src),
+                      !images.contains(where: { $0.path == path }) else { return }
+                images.append((path, paragraphs.count, String((node.attributes["alt"] ?? "").prefix(160))))
+                return
+            }
+            for part in node.children {
+                if case .element(let child) = part { recordImages(in: child) }
+            }
+        }
         func flush() {
             guard line.contains(where: {
                 if case .text(let text) = $0 { return !ReadingText.normalize(text).isEmpty }
@@ -85,18 +102,28 @@ public struct AozoraWork: Sendable {
                     collect(node.children)
                     flush()
                 case "script", "style": break
-                default: line.append(Self.annotation(node))
+                default:
+                    recordImages(in: node)
+                    line.append(Self.annotation(node))
                 }
             }
         }
         collect(main.children)
         flush()
+        let paragraphsPerChapter = 120
         var chapters: [ReaderBook.Chapter] = []
-        for start in stride(from: 0, to: paragraphs.count, by: 120) {
+        for start in stride(from: 0, to: paragraphs.count, by: paragraphsPerChapter) {
             let index = chapters.count + 1
             chapters.append(try ChapterHTML.chapter(id: "text-\(index)", title: "\(title) · \(index)",
-                                             parts: Array(paragraphs[start..<min(start + 120, paragraphs.count)])))
+                                             parts: Array(paragraphs[start..<min(start + paragraphsPerChapter, paragraphs.count)])))
         }
+        let artwork = AozoraArtwork(references: images.compactMap { image in
+            guard !chapters.isEmpty else { return nil }
+            let chapter = min(image.paragraph / paragraphsPerChapter, chapters.count - 1)
+            let block = min(image.paragraph - chapter * paragraphsPerChapter, chapters[chapter].blockCount - 1)
+            return AozoraArtwork.Reference(path: image.path, chapter: chapter, block: block, alt: image.alt)
+        })
+        collectingImages = false
         paragraphs.removeAll()
         let attribution = BookXML.Element("p", [:])
         attribution.children = [.text("\(title) — \(author) · 青空文庫\n\(address)\n"
@@ -108,7 +135,7 @@ public struct AozoraWork: Sendable {
         }
         flush()
         chapters.append(try ChapterHTML.chapter(id: "credits", title: "青空文庫・出典", parts: paragraphs))
-        return ReaderBook(id: id, title: title, chapters: chapters, contents: nil, cover: nil, source: .aozora)
+        return ReaderBook(id: id, title: title, chapters: chapters, contents: nil, cover: nil, source: .aozora, aozoraArtwork: artwork)
     }
 
     private static func annotation(_ node: BookXML.Element) -> BookXML.Part {

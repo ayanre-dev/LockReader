@@ -111,11 +111,14 @@ private struct LibraryView: View {
             }
             await ReadingActivityCoordinator.refresh()
         }
-        .task(id: scenePhase == .active && allowsAozora && !reader.busy ? reader.book?.id : nil) {
-            if scenePhase == .active && allowsAozora && !reader.busy { await reader.prefetchAozora() }
+        .task(id: scenePhase == .active && allowsAozora ? reader.book?.id : nil) {
+            if scenePhase == .active && allowsAozora { await reader.prefetchAozora() }
         }
         .onReceive(NotificationCenter.default.publisher(for: ReadingActivityCoordinator.positionChanged)) { _ in
             Task { await reader.refreshAfterLockScreen() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: ReadingActivityCoordinator.artworkChanged)) { event in
+            if let id = event.object as? String { reader.artworkCached(bookID: id) }
         }
         .onChange(of: scenePhase, initial: true) {
             if scenePhase == .active {

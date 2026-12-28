@@ -41,6 +41,7 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
         let index: Int
     }
     private var readerVisible = false
+    private var pendingArtworkBookID: String?
     private var preloadTarget: PreloadTarget?
     private var preloadTask: Task<Void, Never>?
     private var preloadedChapter: PreloadedChapter?
@@ -173,9 +174,29 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
     }
 
     func prefetchAozora() async {
-        guard book != nil, !busy else { return }
+        guard let book else { return }
         do { try await prepareAozoraPick() }
-        catch { return }
+        catch { /* Artwork is independent of the next text pick. */ }
+        guard !Task.isCancelled, book.source == .aozora else { return }
+        do {
+            guard let plan = try await store.aozoraArtworkPlan(bookID: book.id) else { return }
+            let batch = try await AozoraDownload.shared.fetchArtwork(for: plan)
+            if try await store.installAozoraArtwork(batch, for: plan) { artworkCached(bookID: book.id) }
+        } catch { return }
+    }
+
+    func artworkCached(bookID: String) {
+        guard book?.id == bookID else { return }
+        preparedChapter = nil
+        pendingArtworkBookID = bookID
+        showCachedArtworkIfReady()
+    }
+
+    func showCachedArtworkIfReady() {
+        guard let book, pendingArtworkBookID == book.id, readerVisible, ready, !busy else { return }
+        pendingArtworkBookID = nil
+        install(book, position: position)
+        prepareWebView()
     }
 
     private func prepareAozoraPick() async throws {
@@ -310,7 +331,10 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
 
     func setReaderVisible(_ visible: Bool) {
         readerVisible = visible
-        if visible { updatePreload() }
+        if visible {
+            showCachedArtworkIfReady()
+            updatePreload()
+        }
         else { cancelPreload() }
     }
 
@@ -570,6 +594,7 @@ final class ReaderController: NSObject, ObservableObject, WKNavigationDelegate {
                 guard navigation === loadingNavigation else { return }
                 loadingNavigation = nil
                 ready = true
+                showCachedArtworkIfReady()
                 updatePreload()
             } catch {
                 guard navigation === loadingNavigation else { return }

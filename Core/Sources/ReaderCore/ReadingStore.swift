@@ -434,6 +434,57 @@ public actor ReadingStore {
         return try lockPage(in: value)
     }
 
+    public struct AozoraArtworkPlan: Sendable {
+        let work: AozoraWork
+        let artwork: AozoraArtwork?
+        fileprivate let selection: UUID
+        fileprivate let generation: UUID
+    }
+
+    public func aozoraArtworkPlan(bookID: String) throws -> AozoraArtworkPlan? {
+        guard try selectedID() == bookID else { return nil }
+        let value = try manifest(bookID)
+        guard value.book.source == .aozora, value.book.aozoraArtwork?.pending.isEmpty != true,
+              let work = AozoraWork.catalog.first(where: { $0.title == value.book.title && $0.id == bookID })
+        else { return nil }
+        return AozoraArtworkPlan(work: work, artwork: value.book.aozoraArtwork,
+                                 selection: selectionGeneration, generation: value.generation)
+    }
+
+    @discardableResult
+    public func installAozoraArtwork(
+        _ batch: AozoraArtworkBatch, for plan: AozoraArtworkPlan, deadline: Date? = nil
+    ) throws -> Bool {
+        try Task.checkCancellation()
+        if let deadline, Date() >= deadline { throw LockReadingError.expired }
+        let bookID = plan.work.id
+        guard selectionGeneration == plan.selection, try selectedID() == bookID else {
+            throw LockReadingError.bookChanged
+        }
+        let current = try manifest(bookID)
+        guard current.generation == plan.generation, current.book.source == .aozora else {
+            throw LockReadingError.bookChanged
+        }
+        guard batch.original != nil || batch.artwork.resolved != current.book.aozoraArtwork?.resolved else { return false }
+        var chapters = try current.book.chapters.indices.map { try chapter(at: $0, in: current) }
+        if let original = batch.original {
+            guard original.id == bookID, chapters.count == original.chapters.count,
+                  zip(chapters, original.chapters).allSatisfy({ pair in
+                      pair.0.id == pair.1.id && pair.0.blockCount == pair.1.blockCount && pair.0.html == pair.1.html
+                  }) else { throw AozoraError.invalid }
+        }
+        for reference in batch.artwork.references {
+            guard let png = batch.images[reference.path] else { continue }
+            guard chapters.indices.contains(reference.chapter) else { throw LibraryError.damaged }
+            let chapter = chapters[reference.chapter]
+            let html = try ChapterHTML.insertingAozoraImage(png, alt: reference.alt, in: chapter.html, block: reference.block)
+            chapters[reference.chapter] = .init(id: chapter.id, title: chapter.title, html: html, blockCount: chapter.blockCount)
+        }
+        try saveBook(ReaderBook(id: bookID, title: current.book.title, chapters: chapters, contents: current.book.contents,
+                                cover: nil, source: .aozora, aozoraArtwork: batch.artwork))
+        return !batch.images.isEmpty
+    }
+
     public func addPastedChapter(
         title: String, text: String, to bookID: String?, owner: UUID? = nil
     ) throws -> ReadingSession {
@@ -495,7 +546,7 @@ public actor ReadingStore {
             }
             let metadata = ReaderBook(id: book.id, title: book.title, chapters: book.chapters.map {
                 .init(id: $0.id, title: $0.title, html: "", blockCount: $0.blockCount)
-            }, contents: book.contents, cover: nil, source: book.source)
+            }, contents: book.contents, cover: nil, source: book.source, aozoraArtwork: book.aozoraArtwork)
             let record = Manifest(book: metadata, generation: generation, original: original != nil,
                                   cover: cover, imageSpineIndices: imageSpineIndices)
             let candidate = root.appendingPathComponent("verified.json")
@@ -529,7 +580,7 @@ public actor ReadingStore {
         let root = try folder(id).appendingPathComponent(value.generation.uuidString)
         let task = Task.detached(priority: .utility) {
             try Task.checkCancellation()
-            return try self.readChapter(metadata, at: index, in: root)
+            return try self.readChapter(metadata, at: index, in: root, allowMissingImages: value.book.source == .aozora)
         }
         let chapter = try await withTaskCancellationHandler {
             try await task.value
@@ -545,7 +596,7 @@ public actor ReadingStore {
         let chapter = value.book.chapters[index]
         let root = try folder(value.book.id).appendingPathComponent(value.generation.uuidString)
         do {
-            return try readChapter(chapter, at: index, in: root)
+            return try readChapter(chapter, at: index, in: root, allowMissingImages: value.book.source == .aozora)
         } catch {
             damagedGenerations.insert(value.generation)
             throw LibraryError.damaged
@@ -553,10 +604,10 @@ public actor ReadingStore {
     }
 
     private nonisolated func readChapter(
-        _ chapter: ReaderBook.Chapter, at index: Int, in root: URL
+        _ chapter: ReaderBook.Chapter, at index: Int, in root: URL, allowMissingImages: Bool
     ) throws -> ReaderBook.Chapter {
         let content = try read(ChapterFiles.self, at: root.appendingPathComponent("chapter-\(index).json"))
-        return .init(id: chapter.id, title: chapter.title, html: try content.render(at: root),
+        return .init(id: chapter.id, title: chapter.title, html: try content.render(at: root, allowMissingImages: allowMissingImages),
                      blockCount: chapter.blockCount)
     }
 

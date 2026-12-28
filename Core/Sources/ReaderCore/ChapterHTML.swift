@@ -48,6 +48,18 @@ struct ChapterHTML {
         return ReaderBook.Chapter(id: id, title: title, html: html.html, blockCount: html.blockCount)
     }
 
+    static func insertingAozoraImage(_ png: Data, alt: String, in html: String, block: Int) throws -> String {
+        guard let opening = html.range(of: "<p data-block=\"\(block)\""),
+              let closing = html.range(of: "</p>", range: opening.upperBound..<html.endIndex) else {
+            throw LibraryError.damaged
+        }
+        let renderer = ChapterHTML(image: { _ in "data:image/png;base64,\(png.base64EncodedString())" })
+        let image = try renderer.render(.element(BookXML.Element("img", ["src": "art", "alt": alt])))
+        var result = html
+        result.insert(contentsOf: image, at: closing.lowerBound)
+        return result
+    }
+
     mutating func append(_ parts: [BookXML.Part]) throws {
         var pending = ""
         for part in parts {

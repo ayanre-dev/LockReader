@@ -20,7 +20,7 @@ public actor AozoraDownload {
     }
 
     public func fetch(_ work: AozoraWork) async throws -> ReaderBook {
-        try await fetch(work, request: Self.request)
+        try await fetch(work, request: { try await Self.request($0, byteLimit: AozoraWork.byteLimit) })
     }
 
     func fetch(
@@ -71,6 +71,72 @@ public actor AozoraDownload {
         throw AozoraError.unavailable
     }
 
+    public func fetchArtwork(for plan: ReadingStore.AozoraArtworkPlan) async throws -> AozoraArtworkBatch {
+        try await fetchArtwork(for: plan, loadText: { try await self.fetch($0) },
+                               request: { try await Self.request($0, byteLimit: AozoraArtwork.byteLimit) })
+    }
+
+    func fetchArtwork(
+        for plan: ReadingStore.AozoraArtworkPlan,
+        loadText: (AozoraWork) async throws -> ReaderBook,
+        request: (URL) async throws -> Response,
+        wait: (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) },
+        now: () -> Date = { Date() }
+    ) async throws -> AozoraArtworkBatch {
+        let original = plan.artwork == nil ? try await loadText(plan.work) : nil
+        guard var artwork = plan.artwork ?? original?.aozoraArtwork else { throw AozoraError.invalid }
+        var images: [String: Data] = [:]
+        for reference in artwork.pending {
+            try Task.checkCancellation()
+            guard let url = URL(string: "https://www.aozora.gr.jp/" + reference.path),
+                  plan.work.illustrationPath(url.absoluteString) == reference.path else { continue }
+            let reply: Response
+            do { reply = try await spacedImageRequest(url, request: request, wait: wait, now: now) }
+            catch is CancellationError { throw CancellationError() }
+            catch AozoraError.invalid {
+                artwork.resolved.insert(reference.path)
+                continue
+            } catch { break }
+            guard reply.url == url else { continue }
+            if reply.status == 403 || reply.status == 429 {
+                settings.set(Self.retryDate(reply.retryAfter, now: now()), forKey: cooldownKey)
+                break
+            }
+            if reply.status == 404 || reply.status == 410 {
+                artwork.resolved.insert(reference.path)
+                continue
+            }
+            guard reply.status == 200 else { break }
+            artwork.resolved.insert(reference.path)
+            if ["image/png", "image/jpeg", "image/gif", "image/webp"].contains(reply.mimeType ?? ""),
+               (1...AozoraArtwork.byteLimit).contains(reply.data.count),
+               let png = try? LockImageThumbnail.make(from: reply.data, maxWidth: 900, maxHeight: 900),
+               png.count <= AozoraArtwork.byteLimit {
+                images[reference.path] = png
+            }
+        }
+        return AozoraArtworkBatch(artwork: artwork, images: images, original: original)
+    }
+
+    private func spacedImageRequest(
+        _ url: URL, request: (URL) async throws -> Response, wait: (TimeInterval) async throws -> Void,
+        now: () -> Date
+    ) async throws -> Response {
+        guard !downloading else { throw AozoraError.unavailable }
+        guard (settings.object(forKey: cooldownKey) as? Date ?? .distantPast) <= now() else {
+            throw AozoraError.blocked
+        }
+        downloading = true
+        defer {
+            downloading = false
+            earliestRequest = now().addingTimeInterval(2)
+        }
+        let delay = earliestRequest.timeIntervalSince(now())
+        if delay > 0 { try await wait(delay) }
+        try Task.checkCancellation()
+        return try await request(url)
+    }
+
     static func retryDate(_ header: String?, now: Date) -> Date {
         let value = header?.trimmingCharacters(in: .whitespaces) ?? ""
         if let seconds = Int(value), seconds >= 0 {
@@ -84,7 +150,7 @@ public actor AozoraDownload {
         return now.addingTimeInterval(3600)
     }
 
-    private static func request(_ url: URL) async throws -> Response {
+    private static func request(_ url: URL, byteLimit: Int) async throws -> Response {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 10
         configuration.timeoutIntervalForResource = 10
@@ -95,9 +161,9 @@ public actor AozoraDownload {
         guard let http = response as? HTTPURLResponse else { throw AozoraError.invalid }
         var data = Data()
         if http.statusCode == 200 {
-            guard http.expectedContentLength <= Int64(AozoraWork.byteLimit) else { throw AozoraError.invalid }
+            guard http.expectedContentLength <= Int64(byteLimit) else { throw AozoraError.invalid }
             for try await byte in bytes {
-                guard data.count < AozoraWork.byteLimit else { throw AozoraError.invalid }
+                guard data.count < byteLimit else { throw AozoraError.invalid }
                 data.append(byte)
             }
         }

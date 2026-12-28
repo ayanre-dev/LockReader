@@ -123,6 +123,9 @@ struct ReaderScreen: View {
             reader.setReaderVisible(true)
             reader.prepareWebView()
         }
+        .onChange(of: reader.busy) {
+            reader.showCachedArtworkIfReady()
+        }
         .onChange(of: keepsScreenAwake, initial: true) {
             UIApplication.shared.isIdleTimerDisabled = keepsScreenAwake
         }

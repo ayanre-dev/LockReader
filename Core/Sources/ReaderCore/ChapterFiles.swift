@@ -30,16 +30,22 @@ struct ChapterFiles: Codable {
         return Self(html: result, images: images)
     }
 
-    func render(at directory: URL) throws -> String {
+    func render(at directory: URL, allowMissingImages: Bool = false) throws -> String {
         var result = html
         var count = 0
         for (index, image) in images.enumerated() {
-            let (url, size) = try rasterFile(at: index, in: directory)
-            count += size
-            guard count <= 16 * 1024 * 1024 else { throw LibraryError.damaged }
-            let data = try Data(contentsOf: url)
-            result = result.replacingOccurrences(of: "src=\"lockreader-image:\(index)\"",
-                                                  with: "src=\"data:\(image.media);base64,\(data.base64EncodedString())\"")
+            let placeholder = "src=\"lockreader-image:\(index)\""
+            do {
+                let (url, size) = try rasterFile(at: index, in: directory)
+                guard count + size <= 16 * 1024 * 1024 else { throw LibraryError.damaged }
+                let data = try Data(contentsOf: url)
+                count += size
+                result = result.replacingOccurrences(of: placeholder,
+                                                      with: "src=\"data:\(image.media);base64,\(data.base64EncodedString())\"")
+            } catch {
+                guard allowMissingImages else { throw error }
+                result = result.replacingOccurrences(of: "<img \(placeholder)[^>]*>", with: "", options: .regularExpression)
+            }
         }
         return result
     }
