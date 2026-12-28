@@ -45,7 +45,7 @@ struct ReaderScreen: View {
                 .padding(.top, isPortrait ? max(0, (portraitTopClearance ?? top) - top) : 0)
                 .background(reader.settings.theme.paper.ignoresSafeArea())
                 .statusBarHidden(!isPortrait || portraitTopClearance != nil)
-                .onChange(of: isPortrait ? top : 0, initial: true) { inset in
+                .onChange(of: isPortrait ? top : 0, initial: true) { _, inset in
                     // Keep the system's top clearance when hiding the status bar removes it.
                     if portraitTopClearance == nil, inset > 0 {
                         portraitTopClearance = inset
@@ -78,7 +78,7 @@ struct ReaderScreen: View {
             openSearch: { sheet = .search }, openBookmarks: { sheet = .bookmarks },
             openSessionControls: openSessionControls, appendChapter: appendChapter
         )
-        ReaderWebView(reader: reader, onCentreTap: toggleControls)
+        return ReaderWebView(reader: reader, onCentreTap: toggleControls)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .overlay {
                 if !reader.ready {
