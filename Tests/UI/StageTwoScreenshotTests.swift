@@ -86,12 +86,18 @@ final class StageTwoScreenshotTests: XCTestCase {
         XCTAssertEqual(progress.label, originalPage)
 
         search.tap()
-        require(app.textFields["Search this book"], app.buttons["Done"], in: app)
+        let searchField = app.textFields["Search this book"]
+        require(searchField, app.buttons["Done"], in: app)
         attach("Search", theme: theme)
         app.buttons["Done"].tap()
+        let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: searchField)
+        XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 10), .completed)
 
-        bookmarkMenu.tap()
-        app.buttons["View bookmarks"].tap()
+        require(bookmarkMenu, in: app)
+        bookmarkMenu.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        let viewBookmarks = app.buttons["View bookmarks"]
+        require(viewBookmarks, in: app)
+        viewBookmarks.tap()
         require(app.staticTexts["No bookmarks yet."], app.buttons["Done"], in: app)
         attach("Bookmarks", theme: theme)
         app.buttons["Done"].tap()

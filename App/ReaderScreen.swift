@@ -48,7 +48,10 @@ struct ReaderScreen: View {
                 .onChange(of: isPortrait ? top : 0, initial: true) { _, inset in
                     // Keep the system's top clearance when hiding the status bar removes it.
                     if portraitTopClearance == nil, inset > 0 {
-                        portraitTopClearance = inset
+                        let window = reader.webView.window ?? UIApplication.shared.connectedScenes
+                            .compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
+                        let windowTop = window?.safeAreaInsets.top ?? 0
+                        portraitTopClearance = windowTop > 0 ? windowTop : inset
                     }
                 }
         }
