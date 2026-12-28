@@ -6,7 +6,7 @@ struct ReadingActivity: ActivityAttributes, Sendable {
     enum Status: String, Codable, Hashable, Sendable {
         case reading, beginning, end, finished, ended, bookChanged, unavailable, imageUnavailable
         case noImage, imageLoadFailed, imageShowFailed
-        case saved, alreadySaved, saveUnavailable, saveFailed, shuffleUnavailable
+        case saved, alreadySaved, saveUnavailable, saveFailed, shuffleUnavailable, shuffleRequiresAozora
 
         var message: String? {
             switch self {
@@ -15,6 +15,7 @@ struct ReadingActivity: ActivityAttributes, Sendable {
             case .alreadySaved: "Already saved."
             case .saveUnavailable: "Save applies to Aozora picks."
             case .saveFailed: "Could not save this work."
+            case .shuffleRequiresAozora: "Shuffle is available in Aozora books."
             case .shuffleUnavailable: "No offline shuffle pick is ready."
             case .beginning: "Start of book."
             case .end: "End of book."

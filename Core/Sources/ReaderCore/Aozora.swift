@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 
 public enum AozoraError: LocalizedError, Equatable {
-    case offline, unavailable, blocked, invalid, noPick, notAozora
+    case offline, unavailable, blocked, invalid, noPick, notAozora, shuffleRequiresAozora
 
     public var errorDescription: String? {
         switch self {
@@ -11,6 +11,7 @@ public enum AozoraError: LocalizedError, Equatable {
         case .blocked: "Aozora has paused requests. Try again later."
         case .invalid: "Aozora returned an unreadable work."
         case .noPick: "No offline shuffle pick is ready."
+        case .shuffleRequiresAozora: "Shuffle is available in Aozora books."
         case .notAozora: "Save applies to Aozora picks."
         }
     }

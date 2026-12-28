@@ -150,6 +150,39 @@ final class AozoraTests: XCTestCase {
     }
 
     @MainActor
+    func testLockShuffleKeepsEPUBAndPastedBooksSelectedEvenWithAPick() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = ReadingStore(directory: root)
+        let plan = try await store.aozoraPlan()
+        let work = try XCTUnwrap(plan)
+        try await store.stageAozora(work.work.parse(workData(work.work)), for: work)
+        let epub = try EPUB.open(EPUBTests.fixture("Japanese-Small"))
+        try await store.saveBook(epub)
+        let pasted = try await store.addPastedChapter(title: "?", text: "??????", to: nil)
+        for id in [epub.id, pasted.book.id] {
+            _ = try await store.openSession(id)
+            let initial = try await store.lockPage()
+            let state = await ReadingActivityRequest.withAozora(
+                ReadingActivityRequest.content(initial), bookID: id, store: store
+            )
+            XCTAssertEqual(state.canShuffle, false)
+            let request = ReadingActivityRequest(attributes: .init(
+                sessionID: "shuffle", bookID: id, deadline: .distantFuture
+            ))
+            do {
+                try await request.shuffle(store: store) { _ in XCTFail("Page changed") } prefetch: { _ in
+                    XCTFail("Scheduled a fetch")
+                }
+                XCTFail("Shuffle succeeded outside Aozora")
+            } catch AozoraError.shuffleRequiresAozora {}
+            let unchanged = try await store.lockPage()
+            XCTAssertEqual(unchanged.position, initial.position)
+            XCTAssertEqual(unchanged.lines, initial.lines)
+        }
+    }
+
+    @MainActor
     func testReaderSaveAndShuffleKeepTheOldPosition() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

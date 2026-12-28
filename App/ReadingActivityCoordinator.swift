@@ -49,7 +49,9 @@ struct ReadingActivityRequest {
         submit: (LockReadingPage) async -> Void,
         prefetch: (String) -> Void
     ) async throws {
-        let page = try await store.shuffleAozora(expected: attributes.bookID, deadline: attributes.deadline)
+        let page = try await store.shuffleAozora(
+            expected: attributes.bookID, deadline: attributes.deadline, requireAozora: true
+        )
         await submit(page)
         prefetch(page.position.bookID)
     }
@@ -97,10 +99,11 @@ struct ReadingActivityRequest {
         _ state: ReadingActivity.ContentState, bookID: String, store: ReadingStore
     ) async -> ReadingActivity.ContentState {
         var state = state
-        state.canShuffle = await store.canShuffleAozora(excluding: bookID)
         if (try? await store.book(bookID).source) == .aozora {
+            state.canShuffle = await store.canShuffleAozora(excluding: bookID)
             state.canSave = (try? await store.isSavedAozora(bookID)) == false
         } else {
+            state.canShuffle = false
             state.canSave = false
         }
         return state
@@ -295,6 +298,10 @@ enum ReadingActivityCoordinator {
                 }
                 await update(activity, state: state)
                 NotificationCenter.default.post(name: positionChanged, object: nil)
+            } catch AozoraError.shuffleRequiresAozora {
+                state.canShuffle = false
+                state.status = .shuffleRequiresAozora
+                await update(activity, state: state)
             } catch AozoraError.noPick {
                 state.canShuffle = false
                 state.status = .shuffleUnavailable

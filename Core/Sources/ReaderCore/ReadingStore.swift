@@ -364,11 +364,18 @@ public actor ReadingStore {
         return cachedAozoraIDs().contains { $0 != id }
     }
 
-    public func shuffleAozora(expected: String?, deadline: Date? = nil) throws -> LockReadingPage {
+    public func shuffleAozora(
+        expected: String?, deadline: Date? = nil, requireAozora: Bool = false
+    ) throws -> LockReadingPage {
         try migrate()
         if let deadline, Date() >= deadline { throw LockReadingError.expired }
         let selected = try selectedID()
         guard selected == expected else { throw LockReadingError.bookChanged }
+        if requireAozora {
+            guard let selected, try manifest(selected).book.source == .aozora else {
+                throw AozoraError.shuffleRequiresAozora
+            }
+        }
         guard let page = aozoraCandidate(excluding: selected) else { throw AozoraError.noPick }
         if let deadline, Date() >= deadline { throw LockReadingError.expired }
         try setSelection(page.position.bookID)
