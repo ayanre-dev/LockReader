@@ -44,7 +44,23 @@ final class StageOneScreenshotTests: XCTestCase {
         pairDoesNotOverlap(app.buttons["Search"], app.buttons["Bookmarks"])
         attach("Reader", theme: theme)
 
-        let layout = app.descendants(matching: .any).matching(identifier: "reader-layout").firstMatch
+        let layout = app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier == %@ OR label == %@", "reader-layout", "Layout"
+        )).firstMatch
+        if !layout.exists || !layout.isHittable {
+            let bar = app.navigationBars.firstMatch
+            require(bar, in: app)
+            let more = bar.buttons.matching(NSPredicate(
+                format: "label == %@ OR label == %@", "More", "More Actions"
+            )).firstMatch
+            if more.exists && more.isHittable {
+                more.tap()
+            } else {
+                // The pinned iPhone 16 simulator puts the overflow button at the trailing edge.
+                bar.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5))
+                    .withOffset(CGVector(dx: -24, dy: 0)).tap()
+            }
+        }
         require(layout, in: app)
         layout.tap()
         let themeOptions = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Theme")).firstMatch
