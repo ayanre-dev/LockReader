@@ -44,12 +44,12 @@ final class StageTwoScreenshotTests: XCTestCase {
             let finished = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: opening)
             XCTAssertEqual(XCTWaiter.wait(for: [finished], timeout: 15), .completed)
         }
+        attach("Reader", theme: theme)
         let viewport = page.frame
         XCTAssertGreaterThan(viewport.minY, app.frame.minY)
         XCTAssertLessThan(viewport.maxY, app.frame.maxY)
         let back = app.buttons["Back to library"]
         XCTAssertFalse(back.exists)
-        attach("Reader", theme: theme)
 
         let centre = page.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
         page.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.35)).tap()

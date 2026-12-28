@@ -31,12 +31,48 @@ struct ReaderScreen: View {
     @State private var sheet: ReaderNavigationSheet.Mode?
     @State private var controlsVisible = false
     @State private var panelVisible = false
+    @State private var portraitTopClearance: CGFloat?
 
     private var keepsScreenAwake: Bool {
         reader.settings.keepScreenAwake == true && reader.ready && !covered && sheet == nil && scenePhase == .active
     }
 
     var body: some View {
+        GeometryReader { geometry in
+            let isPortrait = geometry.size.height >= geometry.size.width
+            let top = geometry.frame(in: .global).minY
+            readerPage
+                .padding(.top, isPortrait ? max(0, (portraitTopClearance ?? top) - top) : 0)
+                .background(reader.settings.theme.paper.ignoresSafeArea())
+                .statusBarHidden(!isPortrait || portraitTopClearance != nil)
+                .onChange(of: isPortrait ? top : 0, initial: true) { inset in
+                    // Keep the system's top clearance when hiding the status bar removes it.
+                    if portraitTopClearance == nil, inset > 0 {
+                        portraitTopClearance = inset
+                    }
+                }
+        }
+        .toolbar(.hidden, for: .navigationBar)
+        .navigationBarBackButtonHidden()
+        .sheet(item: $sheet) { ReaderNavigationSheet(reader: reader, mode: $0) }
+        .task {
+            reader.setReaderVisible(true)
+            reader.prepareWebView()
+        }
+        .onChange(of: reader.busy) {
+            reader.showCachedArtworkIfReady()
+        }
+        .onChange(of: keepsScreenAwake, initial: true) {
+            UIApplication.shared.isIdleTimerDisabled = keepsScreenAwake
+        }
+        .onDisappear {
+            reader.setReaderVisible(false)
+            UIApplication.shared.isIdleTimerDisabled = false
+            reader.flushPosition()
+        }
+    }
+
+    private var readerPage: some View {
         let controls = ReaderControls(
             reader: reader, panelVisible: $panelVisible, back: back,
             openSearch: { sheet = .search }, openBookmarks: { sheet = .bookmarks },
@@ -44,7 +80,6 @@ struct ReaderScreen: View {
         )
         ReaderWebView(reader: reader, onCentreTap: toggleControls)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(reader.settings.theme.paper.ignoresSafeArea())
             .overlay {
                 if !reader.ready {
                     if reader.canRetry {
@@ -73,9 +108,6 @@ struct ReaderScreen: View {
                     .padding(.bottom, 4)
                 }
             }
-            .toolbar(.hidden, for: .navigationBar)
-            .navigationBarBackButtonHidden()
-            .statusBarHidden()
             .accessibilityAction(named: Text(controlsVisible ? "Hide reader controls" : "Show reader controls")) {
                 toggleControls()
             }
@@ -84,22 +116,6 @@ struct ReaderScreen: View {
             }
             .accessibilityAction(named: Text("Previous page")) {
                 Task { await reader.move(forward: false) }
-            }
-            .sheet(item: $sheet) { ReaderNavigationSheet(reader: reader, mode: $0) }
-            .task {
-                reader.setReaderVisible(true)
-                reader.prepareWebView()
-            }
-            .onChange(of: reader.busy) {
-                reader.showCachedArtworkIfReady()
-            }
-            .onChange(of: keepsScreenAwake, initial: true) {
-                UIApplication.shared.isIdleTimerDisabled = keepsScreenAwake
-            }
-            .onDisappear {
-                reader.setReaderVisible(false)
-                UIApplication.shared.isIdleTimerDisabled = false
-                reader.flushPosition()
             }
     }
 
