@@ -5,7 +5,7 @@ permissions:
   contents: read
 
 jobs:
-  ios:
+  m0:
     runs-on: macos-15-intel
     timeout-minutes: 30
     env:
@@ -123,7 +123,7 @@ jobs:
           for test in json.loads((source / "manifest.json").read_text()):
               for attachment in test["attachments"]:
                   name = attachment["suggestedHumanReadableName"]
-                  match = re.match(r"Stage1-[A-Za-z]+-(black|white|sepia)", name.replace("_", " "))
+                  match = re.match(r"Stage1-[A-Za-z]+-(black|white|sepia)(?![a-zA-Z])", name.replace("_", " "))
                   if match and match[0] in expected:
                       png = source / attachment["exportedFileName"]
                       shutil.copyfile(png, destination / (match[0] + ".png"))
