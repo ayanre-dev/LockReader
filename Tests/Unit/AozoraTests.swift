@@ -88,6 +88,7 @@ final class AozoraTests: XCTestCase {
         let shelf = try await reopened.library()
         XCTAssertEqual(resumed?.position, advanced.position)
         XCTAssertEqual(shelf.map(\.id), [first.position.bookID])
+        XCTAssertNotNil(shelf.first?.coverURL)
 
         do {
             _ = try await cold.shuffleAozora(expected: first.position.bookID, deadline: deadline)

@@ -216,9 +216,21 @@ public actor ReadingStore {
                     return LibraryEntry(id: id, title: "Unreadable book", coverURL: nil, needsOriginal: false, isReadable: false)
                 }
                 if value.book.source == .aozora, (try? isSavedAozora(id)) != true { return nil }
-                let cover = value.cover.map { url.appendingPathComponent(value.generation.uuidString).appendingPathComponent($0) }
+                let cover = value.book.source != nil
+                    ? (try? generatedCover(for: value.book))
+                    : value.cover.map { url.appendingPathComponent(value.generation.uuidString).appendingPathComponent($0) }
                 return LibraryEntry(id: id, title: value.book.title, coverURL: cover, needsOriginal: value.book.source == nil && !value.original, isReadable: true)
             }.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+    }
+
+    private func generatedCover(for book: ReaderBook) throws -> URL {
+        let url = try folder(book.id).appendingPathComponent(GeneratedBookCover.filename)
+        if fs.fileExists(atPath: url.path) { return url }
+        let author = book.source == .aozora
+            ? AozoraWork.catalog.first { $0.title == book.title && $0.id == book.id }?.author
+            : nil
+        try GeneratedBookCover.make(title: book.title, author: author).write(to: url, options: .atomic)
+        return url
     }
 
     private func cleanGenerations(in base: URL) {
@@ -734,6 +746,15 @@ extension ReadingStore {
             }
         }
         guard Date() < deadline else { throw LockReadingError.expired }
+        if manifest.book.source != nil,
+           let cover = try? generatedCover(for: manifest.book),
+           let data = try? Data(contentsOf: cover),
+           let thumbnail = try? LockImageThumbnail.make(from: data) {
+            guard Date() < deadline else { throw LockReadingError.expired }
+            return LockReadingIllustration(
+                page: try lockPage(window, in: manifest, history: history), thumbnail: thumbnail
+            )
+        }
         if couldNotLoad { throw LibraryError.damaged }
         return nil
     }
@@ -906,7 +927,7 @@ extension ReadingStore {
             lines: window.page.lines,
             hasPrevious: !history.past.isEmpty || window.chapter > 0 || window.first != window.page.start,
             hasNext: !history.future.isEmpty || window.page.next != nil || window.chapter < manifest.book.chapters.count - 1,
-            hasImage: manifest.imageSpineIndices.map { !$0.isEmpty }
+            hasImage: manifest.book.source != nil ? true : manifest.imageSpineIndices.map { !$0.isEmpty }
         )
     }
 }

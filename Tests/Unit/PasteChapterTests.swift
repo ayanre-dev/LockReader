@@ -1,4 +1,5 @@
 ﻿import Foundation
+import ImageIO
 import ReaderCore
 import XCTest
 
@@ -36,6 +37,33 @@ final class PasteChapterTests: XCTestCase {
         XCTAssertEqual(restored?.book.chapters.count, 2)
         XCTAssertEqual(restored?.bookmarks, [position])
         XCTAssertTrue(next.lines.joined().contains("次の物語"))
+    }
+
+    func testExistingPastedBookGetsFittedCoverAndLockScreenFallback() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = ReadingStore(directory: root)
+        let session = try await store.addPastedChapter(title: String(repeating: "?", count: 80), text: "???", to: nil)
+        let coverFile = root.appendingPathComponent("Books/\(session.book.id)/generated-cover-v1.png")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: coverFile.path))
+
+        let cold = ReadingStore(directory: root)
+        let shelf = try await cold.library()
+        let cover = try XCTUnwrap(shelf.first?.coverURL)
+        XCTAssertEqual(cover, coverFile)
+        let coverSource = try XCTUnwrap(CGImageSourceCreateWithURL(cover as CFURL, nil))
+        let image = try XCTUnwrap(CGImageSourceCreateImageAtIndex(coverSource, 0, nil))
+        XCTAssertEqual(image.width, 360)
+        XCTAssertEqual(image.height, 516)
+        let page = try await cold.lockPage()
+        XCTAssertEqual(page.hasImage, true)
+        let fallback = try await cold.lockImage(bookID: session.book.id, deadline: .distantFuture)
+        let illustration = try XCTUnwrap(fallback)
+        XCTAssertEqual(illustration.page.position, page.position)
+        XCTAssertEqual(illustration.page.lines, page.lines)
+        let thumbnail = try XCTUnwrap(CGImageSourceCreateWithData(illustration.thumbnail as CFData, nil))
+        let lockImage = try XCTUnwrap(CGImageSourceCreateImageAtIndex(thumbnail, 0, nil))
+        XCTAssertLessThanOrEqual(lockImage.height, 384)
     }
 
     func testPasteLimitsAndObsoleteOwnerLeaveExistingBookIntact() async throws {
